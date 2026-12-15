@@ -77,3 +77,10 @@ ONI kiểm tra khoá và chế độ của chi nhánh, chỉ cập nhật `last_
 SePay trả 403, cả hai kèm `error` để Phím tắt hiện cho chủ shop. Bước 4 trong Cài đặt › Đối soát tự động chờ `last_seen_at`
 thay đổi để báo "Kết nối thành công" trên web.
 
+## Tự động hoá gắn sẵn (iOS 26 trở lên)
+
+Phím tắt chia sẻ từ iOS 26 giữ được trigger (`WFWorkflowTriggers`). "ONI – Gửi thông báo chuyển khoản" mang sẵn trigger
+`WFNotificationTrigger` *chưa chọn ứng dụng*: sau khi tải, chủ shop mở Phím tắt, chọn app ngân hàng và bật tự động hoá
+(nhập về ở trạng thái tắt). Phím tắt đọc thông báo từ đầu ra của trigger, hoặc từ đầu vào khi một tự động hoá tạo tay gọi nó
+(iOS cũ). Chưa thử trên iPhone: nếu iOS không nhận trigger chưa chọn app, phải gắn một app mặc định hoặc phát hành theo từng ngân hàng.
+

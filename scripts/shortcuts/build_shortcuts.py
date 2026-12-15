@@ -35,6 +35,24 @@ def output_ref(action_uuid, name):
 
 
 SHORTCUT_INPUT = {'Type': 'ExtensionInput'}
+# The notification that fired the attached automation (as in a Shortcut shared from iOS 26 with its trigger)
+TRIGGER_OUTPUT = {'Type': 'TriggerOutput', 'TriggerIdentifier': 'WFNotificationTrigger'}
+
+
+def notification_trigger():
+    """'When I receive a notification from …' with no app chosen: the owner picks their bank app after import.
+    The automation arrives turned off; the owner turns it on."""
+    return {
+        'WFTriggerIdentifier': 'WFNotificationTrigger',
+        'WFTriggerUUID': new_id(),
+        'WFTriggerSerializedParameters': {
+            'Conditions': {
+                'Value': {'WFActionParameterFilterPrefix': 1, 'WFActionParameterFilterTemplates': [],
+                          'WFContentPredicateBoundedDate': False},
+                'WFSerializationType': 'WFContentPredicateTableTemplate',
+            },
+        },
+    }
 
 
 def attachment(ref):
@@ -77,9 +95,9 @@ def action(identifier, **params):
     return {'WFWorkflowActionIdentifier': f'is.workflow.actions.{identifier}', 'WFWorkflowActionParameters': params}
 
 
-def workflow(actions, *, glyph, color, accepts_input):
-    return {
-        'WFWorkflowClientVersion': '2302.0.4',
+def workflow(actions, *, glyph, color, accepts_input, triggers=None):
+    w = {
+        'WFWorkflowClientVersion': '5114.0.8.3',
         'WFWorkflowMinimumClientVersion': 900,
         'WFWorkflowMinimumClientVersionString': '900',
         'WFWorkflowIcon': {'WFWorkflowIconStartColor': color, 'WFWorkflowIconGlyphNumber': glyph},
@@ -93,6 +111,9 @@ def workflow(actions, *, glyph, color, accepts_input):
         'WFWorkflowOutputContentItemClasses': [],
         'WFWorkflowActions': actions,
     }
+    if triggers:
+        w['WFWorkflowTriggers'] = triggers
+    return w
 
 
 def if_no_value(ref, body):
@@ -144,8 +165,8 @@ def pair_shortcut():
         action('alert', WFAlertActionTitle='Đã kết nối ONI',
                WFAlertActionMessage=text('iPhone này đã kết nối với ', output_ref(shop, 'Dictionary Value'),
                                          ', tài khoản …', output_ref(tail, 'Dictionary Value'),
-                                         '. Bước tiếp theo: tạo Tự động hoá "Khi tôi nhận được thông báo từ" '
-                                         'app ngân hàng, chạy phím tắt "ONI – Gửi thông báo chuyển khoản".'),
+                                         '. Bước tiếp theo: mở phím tắt "ONI – Gửi thông báo chuyển khoản", '
+                                         'chọn app ngân hàng và bật tự động hoá.'),
                WFAlertActionCancelButtonShown=False),
     ]
     return workflow(actions, glyph=59511, color=4282601983, accepts_input=False)
@@ -187,8 +208,8 @@ def notify_shortcut():
 
     actions = [
         action('comment', WFCommentActionText=(
-            'ONI – Gửi thông báo chuyển khoản. Chạy từ Tự động hoá "Khi tôi nhận được thông báo từ" app ngân hàng, '
-            'đầu vào là thông báo. Chạy "ONI – Kết nối iPhone" trước. Bấm chạy tay (không có thông báo) để gửi tin thử. '
+            'ONI – Gửi thông báo chuyển khoản. Ở dòng "Khi tôi nhận được thông báo từ", chạm để chọn app ngân hàng, '
+            'rồi bật tự động hoá. Chạy "ONI – Kết nối iPhone" trước. Bấm ▶ (không có thông báo) để gửi tin thử. '
             'Không chỉnh khoá trong tệp ONI/device.txt.')),
         action('documentpicker.open', UUID=file_, WFGetFilePath=DEVICE_FILE, WFShowFilePicker=False,
                WFFileErrorIfNotFound=False),
@@ -203,7 +224,8 @@ def notify_shortcut():
         action('getvalueforkey', UUID=url, WFGetDictionaryValueType='Value', WFDictionaryKey='url',
                WFInput=attachment(conf_out)),
         # The notification (or text) passed in by the automation, as plain text
-        action('detect.text', UUID=msg, WFInput=attachment(SHORTCUT_INPUT)),
+        # The bank notification: from the attached automation, or passed in by an automation that runs this Shortcut
+        action('gettext', UUID=msg, WFTextActionText=text(TRIGGER_OUTPUT, SHORTCUT_INPUT)),
         # Run by hand (no notification): send ONI's fixed connection test and show the answer
         *if_no_value(msg_out, connection_test(output_ref(url, 'Dictionary Value'), output_ref(key, 'Dictionary Value'))),
         # Same notice delivered twice → same event_id → ONI records it once
@@ -217,7 +239,7 @@ def notify_shortcut():
                ])),
         # No alert on success: a notice per transfer would be noise
     ]
-    return workflow(actions, glyph=59446, color=4251333119, accepts_input=True)
+    return workflow(actions, glyph=59446, color=4251333119, accepts_input=True, triggers=[notification_trigger()])
 
 
 SHORTCUTS = {

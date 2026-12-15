@@ -133,23 +133,34 @@ export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconc
           {connected && <p className="text-emerald-700">Đã có iPhone kết nối: {active.map((d) => d.name).join(', ')}.</p>}
         </Step>
 
-        <Step n={3} title="Bật tự động gửi khi app ngân hàng báo tiền về">
+        <Step n={3} title="Chọn app ngân hàng và bật tự động gửi">
           <ol className="list-[lower-alpha] space-y-1 pl-5">
-            <li>Trong app <Ui>Phím tắt</Ui>, chạm tab <Ui>Tự động hoá</Ui> ở dưới cùng, rồi chạm dấu <Ui>+</Ui> ở góc trên.</li>
-            <li>Kéo xuống, chọn <Ui>Thông báo</Ui> (biểu tượng chuông đỏ).</li>
-            <li>Ở dòng ứng dụng, chạm <Ui>Chọn</Ui> và chọn app ngân hàng của bạn (ví dụ VCB Digibank, Agribank Plus, TPBank Mobile), chạm <Ui>Xong</Ui>.</li>
-            <li>Chọn <Ui>Chạy ngay</Ui> (bật “Tự động hoá”), tắt <Ui>Thông báo khi chạy</Ui>, rồi chạm <Ui>Tiếp</Ui>.</li>
             <li>
-              Chạm ô <Search className="inline h-3.5 w-3.5" /> <Ui>Tìm kiếm</Ui> ở cuối màn hình, gõ <b>chạy phím tắt</b>, chạm vào <Ui>Chạy phím tắt</Ui>.
+              Trong app <Ui>Phím tắt</Ui>, chạm vào dấu <b>…</b> ở góc ô <Ui>{NOTIFY_NAME}</Ui> để mở Phím tắt.
             </li>
-            <li>Chạm chữ <Ui>Phím tắt</Ui> màu xanh trong ô vừa thêm, chọn <Ui>{NOTIFY_NAME}</Ui>.</li>
             <li>
-              Chạm mũi tên nhỏ trong ô đó. Ở <Ui>Đầu vào</Ui>, chọn <Ui>Thông báo</Ui> (nội dung thông báo ngân hàng). Chạm <Ui>Xong</Ui>.
+              Ở dòng trên cùng <Ui>Khi tôi nhận được thông báo từ</Ui>, chạm chỗ chọn ứng dụng, chọn app ngân hàng của bạn (ví dụ VCB Digibank, Agribank
+              Plus, TPBank Mobile), chạm <Ui>Xong</Ui>. Có nhiều app ngân hàng: chạm dấu <b>+</b> cạnh tên app để thêm.
             </li>
+            <li>
+              Dòng báo tự động hoá đang tắt: chạm vào để bật, chọn <Ui>Chạy ngay</Ui> và tắt <Ui>Thông báo khi chạy</Ui>.
+            </li>
+            <li>Chạm <Ui>Xong</Ui>.</li>
           </ol>
+          <details className="text-xs text-slate-500">
+            <summary className="cursor-pointer font-medium text-slate-600">Không thấy dòng “Khi tôi nhận được thông báo từ” (iOS cũ)? Tạo tự động hoá bằng tay</summary>
+            <ol className="mt-1 list-decimal space-y-1 pl-5">
+              <li>Trong app <Ui>Phím tắt</Ui>, chạm tab <Ui>Tự động hoá</Ui> ở dưới cùng, rồi chạm dấu <Ui>+</Ui>.</li>
+              <li>Chọn <Ui>Thông báo</Ui> (chuông đỏ), chọn app ngân hàng, chọn <Ui>Chạy ngay</Ui>, tắt <Ui>Thông báo khi chạy</Ui>, chạm <Ui>Tiếp</Ui>.</li>
+              <li>
+                Ở ô <Search className="inline h-3 w-3" /> <Ui>Tìm kiếm</Ui> cuối màn hình, gõ <b>chạy phím tắt</b>, chạm <Ui>Chạy phím tắt</Ui>, chọn{' '}
+                <Ui>{NOTIFY_NAME}</Ui>. Ở <Ui>Đầu vào</Ui> chọn <Ui>Thông báo</Ui>, chạm <Ui>Xong</Ui>.
+              </li>
+            </ol>
+          </details>
           <p className="text-xs text-slate-500">
-            Có nhiều app ngân hàng: chạm dấu <Ui>+</Ui> cạnh tên app ở bước c để thêm. Ngân hàng chỉ gửi SMS, không gửi thông báo trong app: ở bước b chọn{' '}
-            <Ui>Tin nhắn</Ui>, người gửi là tên ngân hàng, nội dung chứa dấu <b>+</b>; các bước còn lại giống hệt.
+            Ngân hàng chỉ gửi SMS, không gửi thông báo trong app: tạo tự động hoá bằng tay như trên, nhưng chọn <Ui>Tin nhắn</Ui>, người gửi là tên ngân
+            hàng, nội dung chứa dấu <b>+</b>.
           </p>
         </Step>
 
@@ -157,7 +168,8 @@ export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconc
           <ol className="list-[lower-alpha] space-y-1 pl-5">
             <li>Bấm nút <b>Bắt đầu kiểm tra</b> dưới đây.</li>
             <li>
-              Trên iPhone, mở app <Ui>Phím tắt</Ui>, tab <Ui>Phím tắt</Ui>, chạm vào <Ui>{NOTIFY_NAME}</Ui>. Phím tắt gửi một tin thử (không phải tiền thật) tới ONI.
+              Trên iPhone, mở app <Ui>Phím tắt</Ui>, chạm vào <Ui>{NOTIFY_NAME}</Ui> (hoặc nút ▶ khi đang mở nó). Phím tắt gửi một tin thử (không
+              phải tiền thật) tới ONI.
             </li>
             <li>iPhone hiện <Ui>Kết nối thành công</Ui> và trang này chuyển sang màu xanh.</li>
           </ol>
