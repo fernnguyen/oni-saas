@@ -5,6 +5,7 @@ import { handleApiError } from '../../../_helpers'
 import { dispatchNotification } from '@/lib/server/notifications'
 import { getSupabaseAdminClient } from '@/lib/server/supabaseAdmin'
 import { RollbackContext } from '@oni/adapters'
+import { relinkLocalOrderSignals } from '@/lib/server/bankNotify/service'
 import crypto from 'crypto'
 import { updateCustomerStats } from '@/lib/server/customerStats'
 import { getSystemTaxGroupsCached } from '@/app/api/tax-groups/route'
@@ -1537,6 +1538,10 @@ Còn nợ: ${Number(order.debt_amount || 0).toLocaleString('vi-VN')}đ
       }).catch(console.error);
     }
 
+    // A transfer paid with the bill's LORD-… code before this order existed on the server: link it now
+    if (local_order_id) {
+      try { await relinkLocalOrderSignals(connector, shopId, local_order_id) } catch (e) { console.error('[sync-batch] relink LORD notices failed', e) }
+    }
     return NextResponse.json({ order_id: serverId, order_no: orderNo || serverId }, { status: 201 })
   } catch (e) {
     if (tx) {
