@@ -213,7 +213,7 @@ export async function printBill({
 
   const qrCaption = `<div style="margin-top: 4px; font-size: 12px; line-height: 1.4;">
           <p>${isBilingual ? 'Nội dung CK / Transfer note' : 'Nội dung CK'}: <b>${transferContent}</b></p>
-          <p>${isBilingual ? 'Số tiền / Amount' : 'Số tiền'}: <b>${fmtVND(qrAmount)}</b>${!isTemporaryReceipt && owed > 0 ? (isBilingual ? ' (còn nợ lúc in / due at print time)' : ' (còn nợ lúc in)') : ''}</p>
+          <p>${isBilingual ? 'Số tiền / Amount' : 'Số tiền'}: <b>${fmtVND(qrAmount)}</b></p>
         </div>`
 
   if (qrAmount > 0 && transferContent && activeBankCode && activeBankAccountNumber && activeQrTemplate) {
@@ -226,7 +226,7 @@ export async function printBill({
       qrHtml = `<div class="sep"></div>
       <div style="text-align:center; margin-top: 10px;">
         <p style="font-weight:bold; margin-bottom: 4px;">${isBilingual ? 'Quét QR để thanh toán / Scan to pay' : 'Quét QR để thanh toán'}</p>
-        <img src="${qrUrl}" style="width: 100%; max-width: 100px; margin: 0 auto;" />
+        <img src="${qrUrl}" style="display:block; width: 170px; max-width: 100%; margin: 0 auto; image-rendering: pixelated;" />
         <div style="margin-top: 6px; font-size: 12px; line-height: 1.4;">
           <p>Ngân hàng: ${resolvedBankName}</p>
           <p>STK: ${activeBankAccountNumber}</p>
@@ -238,7 +238,7 @@ export async function printBill({
       qrHtml = `<div class="sep"></div>
       <div style="text-align:center; margin-top: 10px;">
         <p style="font-weight:bold; margin-bottom: 4px;">${isBilingual ? 'Quét QR để thanh toán / Scan to pay' : 'Quét QR để thanh toán'}</p>
-        <img src="${qrUrl}" style="width: 100%; max-width: 160px; margin: 0 auto;" />
+        <img src="${qrUrl}" style="display:block; width: 200px; max-width: 100%; margin: 0 auto; image-rendering: pixelated;" />
         ${qrCaption}
       </div>`
     }
