@@ -1065,6 +1065,7 @@ export const payment_request_receipts = pgTable('payment_request_receipts', {
 }, (table) => ({
   pk: primaryKey({ columns: [table.tenant_id, table.id] }),
   requestIdx: index('idx_payment_request_receipts_request').on(table.tenant_id, table.request_id),
+  branchCreatedIdx: index('idx_payment_request_receipts_branch_created').on(table.tenant_id, table.branch_id, table.created_at),
 }));
 
 // iPhone Shortcut bank notifications (docs/IPHONE-SHORTCUT-PAYMENT-PLAN.md §5–7).
