@@ -12,6 +12,19 @@ function calcMovementDelta(type: string, qty: number): number {
 
 const SYNC_INTERVAL_MS = 3_000
 const MAX_RETRY = 5
+
+type SyncHttpError = Error & { status?: number; rejected?: boolean; userMessage?: string }
+
+/** Keeps the server's own message (shown on the POS sync bar) and marks a data rejection as final */
+async function httpError(method: string, path: string, res: Response): Promise<SyncHttpError> {
+  let body: { error?: string; message?: string } = {}
+  try { body = await res.json() } catch { /* not JSON */ }
+  const err: SyncHttpError = new Error(`${method} ${path} → ${res.status}${body.message ? `: ${body.message}` : ''}`)
+  err.status = res.status
+  err.rejected = res.status === 400 && body.error === 'DATA_INTEGRITY_ERROR'
+  err.userMessage = body.message
+  return err
+}
 const BACKOFF_MS = [2_000, 4_000, 8_000, 16_000, 32_000]
 
 type NotifyInfo = { name: string; action: 'created' | 'updated' }
@@ -120,7 +133,7 @@ export class SyncWorker {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
-    if (!res.ok) throw new Error(`POST ${path} → ${res.status}`)
+    if (!res.ok) throw await httpError('POST', path, res)
     return res.json() as Promise<T>
   }
 
@@ -258,12 +271,13 @@ export class SyncWorker {
       broadcastOrderSynced({ local_id: syncItem.local_order_id, server_id: serverId })
 
     } catch (err) {
-      const retries = (syncItem.retry_count ?? 0) + 1
+      // The server refused the data itself (e.g. debt for a walk-in guest): retrying cannot help
+      const retries = (err as SyncHttpError)?.rejected ? MAX_RETRY : (syncItem.retry_count ?? 0) + 1
       const isFinal = retries >= MAX_RETRY
       await this.db.syncQueue.update(item.id!, {
         status:      isFinal ? 'failed' : 'pending',
         retry_count: retries,
-        last_error:  String(err),
+        last_error:  (err as SyncHttpError)?.userMessage || String(err),
       })
       if (!isFinal) {
         await new Promise((r) =>

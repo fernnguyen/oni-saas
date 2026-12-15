@@ -15,7 +15,7 @@ import { printBill } from '@/lib/pos/printBill'
 import type { CartItem } from '@/hooks/useCart'
 import { CustomerSearch } from './CustomerSearch'
 import { useQuery } from '@tanstack/react-query'
-import { calculateHourlyBilling, isTimeChargeProduct, isSystemTimeChargeProduct } from '@oni/core'
+import { calculateHourlyBilling, isTimeChargeProduct, isSystemTimeChargeProduct, normalizePaymentMethod } from '@oni/core'
 import { VietQRPreview } from '@/app/components/ui/VietQRPreview'
 import { cancelPaymentRequest as cancelPaymentRequestApi, confirmBankSignal, createPaymentRequest as createPaymentRequestApi, fetchPaymentRequest, fetchRequestSignals, paymentShareUrl, transferContentOf, type BankSignalDTO, type PaymentRequestDTO } from '@/lib/pos/paymentRequestClient'
 import { useConfirm } from '@/app/components/ui/ConfirmProvider'
@@ -649,6 +649,15 @@ export function CheckoutModal({
   const isDebtAmountExceeded = maxDebtAmount > 0 && (Number(localCustomer?.debt_amount || 0) + debtAmount) > maxDebtAmount
 
   const isBlocked = !allowSellOverLimit && (isDebtDaysExceeded || isDebtAmountExceeded)
+
+  // The server refuses debt for a walk-in guest (sync-batch DATA_INTEGRITY_ERROR), and the order would
+  // then stay stuck on this device: same rule here, before anything is saved or printed
+  const isWalkInGuest = !localCustomer?.name ||
+    ['khách lẻ', 'khach le', 'khách mua lẻ', 'khach mua le'].includes(localCustomer.name.trim().toLowerCase())
+  const isDebtRow = (m: string) =>
+    normalizePaymentMethod(String(m || '')) === 'debt' || resolvedMethods.find((rm) => rm.value === m)?.code === 'debt'
+  const guestHasDebtRow = isWalkInGuest &&
+    [...payments, ...(isSplitActive ? [...paymentsA, ...paymentsB] : [])].some((p) => isDebtRow(p.method) && (parseFloat(p.amount) || 0) > 0)
 
   const qrPayment = useMemo(() => {
     const checkIsBankTransfer = (methodId: string) => {
@@ -1616,6 +1625,11 @@ export function CheckoutModal({
       toast.error('Giao dịch bị chặn do khách hàng vượt quá giới hạn công nợ.')
       return
     }
+    // A walk-in guest cannot owe: neither a "Ghi nợ" row nor the automatic debt for what is missing
+    if (isWalkInGuest && (guestHasDebtRow || (isSplitActive ? (remainingA > 0 || remainingB > 0) : remaining > 0))) {
+      toast.error('Khách lẻ không được ghi nợ. Chọn hoặc tạo khách hàng (tên, số điện thoại) trước khi ghi nợ.')
+      return
+    }
 
     let workingPaymentsA = [...paymentsA]
     let workingPaymentsB = [...paymentsB]
@@ -2480,6 +2494,11 @@ export function CheckoutModal({
         })}
 
         {/* Summary rows */}
+        {guestHasDebtRow && (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+            Khách lẻ không được ghi nợ. Chọn hoặc tạo khách hàng ở ô Khách hàng phía trên.
+          </div>
+        )}
         <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm space-y-1">
           <div className="flex items-center justify-between">
             <span className="text-slate-500">
@@ -3331,7 +3350,7 @@ export function CheckoutModal({
                 {/* Green button: Lưu & xác nhận (Đã thu) */}
                 <button
                   onClick={() => handleSubmit({ bypassQr: true })}
-                  disabled={saving || items.length === 0 || isBlocked || finalTotal <= 0}
+                  disabled={saving || items.length === 0 || isBlocked || guestHasDebtRow || finalTotal <= 0}
                   className="flex-1 min-w-0 flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 py-2.5 px-3 text-center text-sm font-bold text-white shadow-xs disabled:opacity-40 transition-all active:scale-98"
                 >
                   <svg className="h-4.5 w-4.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
@@ -3344,7 +3363,7 @@ export function CheckoutModal({
                 {bankTransferAmt > 0 && (
                   <button
                     onClick={() => handleSubmit({ bypassQr: false })}
-                    disabled={saving || items.length === 0 || isBlocked || finalTotal <= 0}
+                    disabled={saving || items.length === 0 || isBlocked || guestHasDebtRow || finalTotal <= 0}
                     className="flex-1 min-w-0 flex items-center justify-center gap-2 rounded-xl bg-primary hover:bg-primary-dark py-2.5 px-3 text-center text-sm font-bold text-white shadow-xs disabled:opacity-40 transition-all active:scale-98 animate-in fade-in slide-in-from-right-1 duration-200"
                   >
                     Lưu & chờ thanh toán
