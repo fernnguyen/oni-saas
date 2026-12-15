@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { accountMatches, parseBankNotice, parseVnd } from '../../apps/web/lib/server/bankNotify/parser'
+import { accountMatches, BALANCE_MASK, parseBankNotice, parseVnd, redactBalance } from '../../apps/web/lib/server/bankNotify/parser'
 import { extractRequestCodes } from '../../apps/web/lib/server/paymentRequests/codes'
 import golden from './fixtures/pay-personal-golden.json'
 import notices from './fixtures/pay-personal-bank-notices.json'
@@ -104,4 +104,41 @@ test('parseVnd and account tail matching', () => {
   assert.equal(accountMatches('0123459999', '1234'), false)
   assert.equal(accountMatches('0123459999', null), true)
   assert.equal(accountMatches('', '1234'), false)
+})
+
+// ───────────────────────────── balance masking ─────────────────────────────
+
+test('redactBalance: every golden notice with a balance comes out masked, and still parses the same', () => {
+  const leaked: string[] = []
+  const changed: string[] = []
+  const key = (x: ReturnType<typeof parseBankNotice>) =>
+    x.ok ? JSON.stringify([x.amount, x.direction, x.accountTail, x.bankRef]) : `fail:${x.reason}`
+  let masked = 0
+  for (const c of cases) {
+    const p = parseBankNotice(c.text, { app: c.sender, title: c.subject })
+    const r = redactBalance(c.text, p.ok ? p.balanceAfter : null, p.ok ? p.amount : null)
+    if (key(parseBankNotice(r, { app: c.sender, title: c.subject })) !== key(p)) changed.push(c.text.slice(0, 100))
+    if (!p.ok || !p.balanceAfter) continue
+    masked++
+    const stillThere = (r.match(/\d{1,3}(?:[.,\s]\d{3})+|\d{4,}/g) || [])
+      .some((t) => parseVnd(t) === p.balanceAfter && parseVnd(t) !== p.amount)
+    if (stillThere || !r.includes(BALANCE_MASK)) leaked.push(r.slice(0, 120))
+  }
+  assert.ok(masked > 50, `only ${masked} golden notices carry a balance`)
+  assert.deepEqual(leaked, [])
+  assert.deepEqual(changed, [])
+})
+
+test('redactBalance: keeps the transaction amount, masks balance-only labels, ignores USD', () => {
+  const vcb = 'Số dư TK VCB 0491000400877 +40,000 VND lúc 15-12-2026 14:12:30. Số dư 5,240,000 VND. Ref MBVCB.1.ONIABC'
+  const p = parseBankNotice(vcb)
+  assert.ok(p.ok)
+  const r = redactBalance(vcb, p.balanceAfter, p.amount)
+  assert.match(r, /\+40,000 VND/)
+  assert.doesNotMatch(r, /5,240,000/)
+  assert.equal(redactBalance('TK 0123|GD: +200,000VND|SD: 9,350,000VND|ND: DH502'), 'TK 0123|GD: +200,000VND|SD: ***VND|ND: DH502')
+  assert.equal(redactBalance('Số dư khả dụng: 1.234.567đ'), 'Số dư khả dụng: ***đ')
+  assert.equal(redactBalance('Nhan 100 USD tu ABC'), 'Nhan 100 USD tu ABC')
+  // account emptied before: balance == amount, the amount stays
+  assert.equal(redactBalance('Tài khoản 1000 vừa tăng 50.000 đ. Số dư hiện tại là 50.000 đ', 50000, 50000), 'Tài khoản 1000 vừa tăng 50.000 đ. Số dư hiện tại là *** đ')
 })

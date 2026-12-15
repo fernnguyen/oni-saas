@@ -49,3 +49,8 @@ Không hiện thông báo khi thành công (tránh làm phiền mỗi lần ti�
   đồng bộ sang máy khác.
 - Mất máy / đổi máy: *Thu hồi* thiết bị trong Oni, rồi kết nối lại.
 - Tin từ iPhone chỉ là **gợi ý** trong Oni; tiền chưa được ghi sổ cho tới khi thu ngân xác nhận (P3).
+
+## Số dư tài khoản
+
+Tin ngân hàng thường kèm số dư. ONI **che số dư trước khi lưu** (ví dụ `SD: ***VND`), không lưu số dư ở cột
+nào, và không hiển thị số dư ở đâu. Các mã hash lưu trong ONI cũng được tính sao cho không suy ngược ra số dư.

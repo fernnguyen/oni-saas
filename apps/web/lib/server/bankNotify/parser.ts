@@ -124,3 +124,35 @@ export function accountMatches(accountNumber: string | null | undefined, tail: s
   if (!full) return false
   return full.endsWith(tail) || (tail.length > full.length && tail.endsWith(full))
 }
+
+// ───────────────────────────── Balance redaction ─────────────────────────────
+// Bank notices carry the account balance ("SD: 9,350,000VND", "Số dư cuối: …"). Shop owners treat it
+// as private, and ONI never needs it: it is masked before a notice is stored or shown.
+
+const MONEY_TOKEN = /[+-]?\d{1,3}(?:[.,\s]\d{3})+(?:[.,]\d{1,2})?(?!\d)|[+-]?\d{4,}(?:[.,]\d{1,2})?(?!\d)/g
+// \"SD\" may be glued to the previous currency (TPBank: \"+20.000VNDSD: 83.049VND\"), but is not \"USD\"
+const BALANCE_WORD = /(so\s*du|(?:^|[^a-z]|vnd)sdc?(?![a-z])|\bbal(ance)?\b)/i
+// Keyword, optional qualifiers, optional ":" then a number. "Số dư TK …" / "Số dư tài khoản …" do not
+// match: there the next number is the account or the transaction amount.
+const BALANCE_LABEL =
+  /((?:s[ốo]\s*d[ưu]|(?:(?<![A-Za-z])|(?<=VND|vnd))SDC?(?![A-Za-z])|\bbalance\b)(?:\s*(?:cu[ốo]i|m[ớo]i|hi[ệe]n\s*t[ạa]i|kh[ảa]\s*d[ụu]ng|l[àa]))*\s*[:=]?\s*)(\d[\d.,]*\d|\d)/gi
+
+export const BALANCE_MASK = '***'
+
+/** Mask the balance in a bank notice. `balance` is what parseBankNotice read, when it read one. */
+export function redactBalance(text: string, balance?: number | null, amount?: number | null): string {
+  let out = text
+  if (balance != null && balance > 0) {
+    // When balance == amount (account was empty) the first such number is the amount: keep it.
+    let keepFirst = amount === balance
+    out = out.replace(MONEY_TOKEN, (tok, offset: number) => {
+      if (/^[+-]/.test(tok)) return tok // signed numbers are the transaction amount
+      if (parseVnd(tok) !== balance) return tok
+      if (keepFirst) { keepFirst = false; return tok }
+      // "Số dư hiện tại của tài khoản Quỹ vận hành là 2.000.000 đ": the label can sit ~50 chars back
+      const before = fold(out.slice(Math.max(0, offset - 80), offset))
+      return BALANCE_WORD.test(before) ? BALANCE_MASK : tok
+    })
+  }
+  return out.replace(BALANCE_LABEL, (_m, label: string) => `${label}${BALANCE_MASK}`)
+}

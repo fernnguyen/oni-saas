@@ -218,13 +218,13 @@ bank_signals (
   id, tenant_id, branch_id, source ('iphone'|'sepay'), device_id,
   event_hash char(64), payload_hash char(64),
   UNIQUE (device_id, event_hash),
-  bank, account_tail, direction, amount numeric, balance_after numeric,
+  bank, account_tail, direction, amount numeric,
   content, bank_ref, occurred_at, received_at,
   parse_status ('ok'|'failed'),
   match_status ('unmatched'|'suggested'|'auto_applied'|'confirmed'|'rejected'|'possible_duplicate'),
   payment_request_id, match_kind ('order'|'debt'|null), match_target_id, match_reason,
   payment_id, decided_by, decided_at,
-  message_redacted text        -- giữ 90 ngày rồi xoá nội dung, giữ số liệu
+  message text                 -- đã che số dư (redactBalance); giữ 90 ngày rồi xoá nội dung, giữ số liệu
 )
 ```
 
@@ -287,8 +287,8 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
 - Máy mới kết nối, máy bị tạm khóa, có tin báo tài khoản lạ.
 - Một máy tự gạch nợ vượt 50% ngưỡng ngày.
 - Tin tự gạch nợ mà **không** có tín hiệu SePay tương ứng (nếu shop có cả hai nguồn).
-- Số dư sau giao dịch (`balance_after`) trong các tin liên tiếp không khớp nhau. Đây là dấu hiệu tin bị bịa
-  hoặc bị bỏ sót.
+- ~~Số dư sau giao dịch trong các tin liên tiếp không khớp nhau~~: bỏ. Chủ shop coi số dư là riêng tư, nên ONI
+  che số dư trong tin trước khi lưu (`redactBalance`) và không lưu số dư (quyết định 2026-12-15).
 
 ## 10. Giới hạn cần nói rõ với chủ shop
 - iPhone phải bật, có mạng, và app ngân hàng phải hiện **nội dung** trong thông báo. Một số ngân hàng ẩn nội dung

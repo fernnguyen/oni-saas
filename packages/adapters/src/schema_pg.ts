@@ -1101,7 +1101,6 @@ export const bank_signals = pgTable('bank_signals', {
   account_tail: varchar('account_tail', { length: 20 }),
   direction: varchar('direction', { length: 5 }),                          // 'in' | 'out'
   amount: numeric('amount', { precision: 18, scale: 2 }),
-  balance_after: numeric('balance_after', { precision: 18, scale: 2 }),
   content: text('content'),
   bank_ref: varchar('bank_ref', { length: 100 }),
   occurred_at: varchar('occurred_at', { length: 40 }),
@@ -1109,7 +1108,7 @@ export const bank_signals = pgTable('bank_signals', {
   match_status: varchar('match_status', { length: 20 }).notNull(),         // unmatched|suggested|confirmed|rejected|possible_duplicate
   payment_request_id: varchar('payment_request_id', { length: 64 }),
   match_reason: varchar('match_reason', { length: 255 }),
-  message: text('message'),                                                // raw text, purged after 90 days
+  message: text('message'),                                                // notice text, balance masked; purged after 90 days
   received_at: timestamp('received_at').notNull(),
   receipt_id: varchar('receipt_id', { length: 64 }),                       // payment_request_receipts row once confirmed
   resolved_by: varchar('resolved_by', { length: 255 }),

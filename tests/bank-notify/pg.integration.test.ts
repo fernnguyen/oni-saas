@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -304,4 +305,20 @@ test('a debt QR needs debt rights to confirm; a cancelled QR posts nothing', { s
   await q(`UPDATE payment_requests SET status = 'cancelled' WHERE id = $1`, [r2.request.id])
   await assert.rejects(confirmAs(s2), /đã huỷ/)
   assert.equal(await orderPaid('ORD-P3-7'), 0)
+})
+
+test('the balance is never stored: masked text, no balance column, hashes not derivable from the original', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  const text = 'TPBank: 15/12/26;19:31 TK: xxxx1234 PS:+25,000VND SD: 7,654,321VND ND: tien hang'
+  const plain = createHash('sha256').update(text).digest('hex') // what the Shortcut sends as event_id
+  const out = await send(d.deviceKey, text, plain)
+  assert.equal(out.status, 'received')
+  const [row] = await q(`SELECT * FROM bank_signals WHERE id = $1`, [(out as any).signal_id])
+  const dump = JSON.stringify(row)
+  assert.doesNotMatch(dump, /7,?654,?321/)
+  assert.match(row.message, /SD: \*\*\*VND/)
+  assert.ok(!('balance_after' in row))
+  assert.notEqual(row.payload_hash, plain)
+  assert.notEqual(row.event_hash, createHash('sha256').update(plain).digest('hex'))
 })

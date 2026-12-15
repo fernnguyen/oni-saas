@@ -1,10 +1,10 @@
-import { createHash, randomBytes } from 'crypto'
+import { createHash, createHmac, randomBytes } from 'crypto'
 import type { IDataConnector, TransactionClient } from '@oni/adapters'
 import { extractRequestCodes } from '../paymentRequests/codes'
 import {
   gmt7, PaymentRequestError, settlePaymentRequestTx, supportsPaymentRequests, type SettleResult,
 } from '../paymentRequests/service'
-import { accountMatches, parseBankNotice } from './parser'
+import { accountMatches, parseBankNotice, redactBalance } from './parser'
 
 /**
  * iPhone Shortcut bank notifications — P2 of docs/IPHONE-SHORTCUT-PAYMENT-PLAN.md.
@@ -219,9 +219,18 @@ export async function ingestNotification(
       return { http: 422, status: 'error', error: 'Tài khoản trong tin không khớp tài khoản đã gắn với thiết bị' }
     }
 
+    // The account balance is private to the owner and never needed: mask it before anything is stored.
+    const balance = parsed.ok ? parsed.balanceAfter : null
+    const amountRead = parsed.ok ? parsed.amount : null
+    const storedMessage = redactBalance(body.message, balance, amountRead)
+    const storedContent = parsed.ok && parsed.content ? redactBalance(parsed.content, balance, amountRead) : null
+
     const signalId = `BSG-${randomBytes(9).toString('base64url')}`
-    const eventHash = sha256(body.event_id)
-    const payloadHash = sha256(body.message)
+    // The Shortcut's event_id is a hash of the original notice (balance included). Keyed with the raw device
+    // key, which the database never holds, so the stored value cannot be brute-forced back to the balance.
+    const eventHash = createHmac('sha256', input.deviceKey).update(body.event_id).digest('hex')
+    // Hash of the masked text: a hash of the original would let the balance be brute-forced back
+    const payloadHash = sha256(storedMessage)
 
     // Match: a live payment request whose ONI code is in the content → suggestion (P3 confirms)
     let matchStatus = 'unmatched'
@@ -263,15 +272,15 @@ export async function ingestNotification(
     const inserted = await tx.query(
       `INSERT INTO bank_signals
          (tenant_id, id, branch_id, source, device_id, event_hash, payload_hash, app, bank, account_tail, direction, amount,
-          balance_after, content, bank_ref, occurred_at, parse_status, match_status, payment_request_id, match_reason, message, received_at)
-       VALUES ($1, $2, $3, 'iphone', $4, $5, $6, $7, $8, $9, $10, $11::numeric, $12::numeric, $13, $14, $15, $16, $17, $18, $19, $20, $21::timestamp)
+          content, bank_ref, occurred_at, parse_status, match_status, payment_request_id, match_reason, message, received_at)
+       VALUES ($1, $2, $3, 'iphone', $4, $5, $6, $7, $8, $9, $10, $11::numeric, $12, $13, $14, $15, $16, $17, $18, $19, $20::timestamp)
        ON CONFLICT (tenant_id, device_id, event_hash) DO NOTHING
        RETURNING id`,
       [tenantId, signalId, input.shopId, device.id, eventHash, payloadHash, body.app || null,
         parsed.bank, parsed.ok ? parsed.accountTail : null, parsed.ok ? parsed.direction : null,
-        parsed.ok ? String(parsed.amount) : null, parsed.ok && parsed.balanceAfter !== null ? String(parsed.balanceAfter) : null,
-        parsed.ok ? parsed.content : null, parsed.ok ? parsed.bankRef : null, parsed.ok ? parsed.occurredAt : null,
-        parsed.ok ? 'ok' : 'failed', matchStatus, requestId, reason, body.message, now],
+        parsed.ok ? String(parsed.amount) : null,
+        storedContent, parsed.ok ? parsed.bankRef : null, parsed.ok ? parsed.occurredAt : null,
+        parsed.ok ? 'ok' : 'failed', matchStatus, requestId, reason, storedMessage, now],
     )
     if (!inserted[0]) {
       const [prev] = await tx.query(
@@ -310,7 +319,7 @@ export async function listSignals(
     params.push(Math.min(200, Math.max(1, filter.limit ?? 50)))
     return tx.query(
       `SELECT s.id, s.source, s.device_id, d.name AS device_name, s.app, s.bank, s.account_tail, s.direction, s.amount,
-              s.balance_after, s.content, s.bank_ref, s.occurred_at, s.parse_status, s.match_status, s.payment_request_id,
+              s.content, s.bank_ref, s.occurred_at, s.parse_status, s.match_status, s.payment_request_id,
               r.code AS request_code, r.order_no AS request_order_no, r.customer_name AS request_customer_name,
               s.match_reason, s.message, s.received_at, s.receipt_id, s.resolved_by, s.resolved_at, r.kind AS request_kind
          FROM bank_signals s
