@@ -1,4 +1,5 @@
 import { db } from '../db/client';
+import { SYSTEM_TAX_GROUP_FALLBACK } from '@oni/core';
 import * as schema from '../db/schema';
 import { eq } from 'drizzle-orm';
 
@@ -48,12 +49,7 @@ export async function isTaxPeriodLocked(dateInput: Date | string): Promise<boole
  * Falls back to default Circular 40 tax groups if cache is empty or fails.
  */
 export async function getSystemTaxGroups(): Promise<Array<{ code: string; name: string; vat_rate: number; pit_rate: number }>> {
-  const fallbackGroups = [
-    { code: 'phan_phoi', name: 'Phân phối, cung cấp hàng hóa', vat_rate: 1.0, pit_rate: 0.5 },
-    { code: 'dich_vu', name: 'Dịch vụ, xây dựng không bao thầu nguyên vật liệu', vat_rate: 5.0, pit_rate: 2.0 },
-    { code: 'san_xuat', name: 'Sản xuất, vận tải, dịch vụ có gắn với hàng hóa, xây dựng có bao thầu nguyên vật liệu', vat_rate: 3.0, pit_rate: 1.5 },
-    { code: 'khac', name: 'Hoạt động kinh doanh khác', vat_rate: 2.0, pit_rate: 1.0 }
-  ];
+  const fallbackGroups = SYSTEM_TAX_GROUP_FALLBACK;
 
   try {
     const cacheRes = await db

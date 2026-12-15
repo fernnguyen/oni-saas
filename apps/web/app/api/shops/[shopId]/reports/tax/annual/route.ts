@@ -2,67 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireShopAccess } from '@/lib/server/shopAccess'
 import { getSupabaseAdminClient } from '@/lib/server/supabaseAdmin'
 import { shopTag, shopCache } from '@/lib/server/cache'
-import { listAllConnectorRows } from '@/lib/server/listAllConnectorRows'
+import { loadTaxYear } from '@/lib/server/taxYear'
+import { monthlyRevenueOf } from '@/lib/taxBooks'
 import { handleApiError } from '../../../../_helpers'
-
-type Row = Record<string, string>
-
-function parseAmount(v: string | undefined) { return parseFloat(v ?? '0') || 0 }
-
-function parseDateInVietnam(value: string | undefined) {
-  if (!value) return null
-  const time = new Date(value).getTime()
-  if (!Number.isFinite(time)) return null
-  return new Date(time + 7 * 60 * 60 * 1_000)
-}
-
-function orderTaxDate(order: Row) {
-  return order.channel === 'manual'
-    ? order.created_at
-    : order.updated_at || order.created_at
-}
-
-function buildAnnualTaxReport(orders: Row[], returns: Row[], year: number) {
-  const monthlyRevenue: Record<string, number> = {}
-  for (let i = 1; i <= 12; i++) {
-    monthlyRevenue[i.toString()] = 0
-  }
-
-  let yearToDateRevenue = 0
-
-  for (const o of orders) {
-    if (o.status !== 'completed' || o.is_return === 'TRUE') continue
-
-    const date = parseDateInVietnam(orderTaxDate(o))
-    if (!date || date.getUTCFullYear() !== year) continue
-
-    const month = (date.getUTCMonth() + 1).toString()
-    const total = parseAmount(o.total_amount)
-
-    monthlyRevenue[month] += total
-    yearToDateRevenue += total
-  }
-
-  let totalReturns = 0
-  for (const item of returns) {
-    if (item.status !== 'processed') continue
-    const date = parseDateInVietnam(item.processed_at || item.created_at)
-    if (!date || date.getUTCFullYear() !== year) continue
-
-    const month = (date.getUTCMonth() + 1).toString()
-    const refund = parseAmount(item.total_refund)
-    monthlyRevenue[month] -= refund
-    yearToDateRevenue -= refund
-    totalReturns += refund
-  }
-
-  return {
-    year,
-    monthlyRevenue,
-    yearToDateRevenue: Math.max(0, yearToDateRevenue),
-    totalReturns,
-  }
-}
 
 export async function GET(
   req: NextRequest,
@@ -103,17 +45,18 @@ export async function GET(
     const sp = req.nextUrl.searchParams
     const year = parseInt(sp.get('year') ?? new Date().getFullYear().toString(), 10)
 
-    const result = await shopCache(
-      async () => {
-        const [orders, returns] = await Promise.all([
-          listAllConnectorRows(connector, 'orders'),
-          listAllConnectorRows(connector, 'returns').catch(() => []),
-        ])
-        return buildAnnualTaxReport(orders, returns, year)
-      },
-      ['reports-tax-annual', shopId, year.toString()],
+    const { days } = await shopCache(
+      () => loadTaxYear(connector, year),
+      ['reports-tax-year', shopId, String(year)],
       { tags: [shopTag(shopId, 'orders')], revalidate: 300 }
     )
+    const { monthlyRevenue, yearToDateRevenue } = monthlyRevenueOf(days)
+    const result = {
+      year,
+      monthlyRevenue,
+      yearToDateRevenue: Math.max(0, yearToDateRevenue),
+      totalReturns: days.reduce((sum, day) => sum + day.refunds, 0),
+    }
 
     return NextResponse.json(result)
   } catch (e) {

@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect } from 'react'
 import { toast } from 'sonner'
+import { resolveTaxGroupCode, SYSTEM_TAX_GROUP_FALLBACK } from '@/lib/taxReporting'
 import { isSystemTimeChargeProduct, getTimeChargeProductId } from '@oni/core'
 
 interface Category {
@@ -43,14 +44,7 @@ interface Props {
   industryType?: string
 }
 
-const mapGroupToCode = (val?: string) => {
-  if (!val) return ''
-  if (val === 'Phân phối, cung cấp hàng hóa') return 'phan_phoi'
-  if (val === 'Dịch vụ, xây dựng không bao thầu nguyên vật liệu') return 'dich_vu'
-  if (val === 'Sản xuất, vận tải, dịch vụ có gắn với hàng hóa, xây dựng có bao thầu nguyên vật liệu') return 'san_xuat'
-  if (val === 'Hoạt động kinh doanh khác') return 'khac'
-  return val
-}
+const mapGroupToCode = (val?: string) => resolveTaxGroupCode(val)
 
 export function TaxSettingsClient({ shopId, slug, branch, categories: initialCategories, products: initialProducts, permissions, industryType }: Props) {
   const [activeTab, setActiveTab] = useState<'lockdown' | 'recalculate' | 'categories' | 'products'>('lockdown')
@@ -179,20 +173,10 @@ export function TaxSettingsClient({ shopId, slug, branch, categories: initialCat
         }
       }
       // Fallback
-      setTaxGroups([
-        { code: 'phan_phoi', name: 'Phân phối, cung cấp hàng hóa', vat_rate: 1.0, pit_rate: 0.5 },
-        { code: 'dich_vu', name: 'Dịch vụ, xây dựng không bao thầu nguyên vật liệu', vat_rate: 5.0, pit_rate: 2.0 },
-        { code: 'san_xuat', name: 'Sản xuất, vận tải, dịch vụ có gắn với hàng hóa, xây dựng có bao thầu nguyên vật liệu', vat_rate: 3.0, pit_rate: 1.5 },
-        { code: 'khac', name: 'Hoạt động kinh doanh khác', vat_rate: 2.0, pit_rate: 1.0 }
-      ])
+      setTaxGroups([...SYSTEM_TAX_GROUP_FALLBACK])
     } catch (e) {
       console.error('Lỗi nạp nhóm ngành thuế:', e)
-      setTaxGroups([
-        { code: 'phan_phoi', name: 'Phân phối, cung cấp hàng hóa', vat_rate: 1.0, pit_rate: 0.5 },
-        { code: 'dich_vu', name: 'Dịch vụ, xây dựng không bao thầu nguyên vật liệu', vat_rate: 5.0, pit_rate: 2.0 },
-        { code: 'san_xuat', name: 'Sản xuất, vận tải, dịch vụ có gắn với hàng hóa, xây dựng có bao thầu nguyên vật liệu', vat_rate: 3.0, pit_rate: 1.5 },
-        { code: 'khac', name: 'Hoạt động kinh doanh khác', vat_rate: 2.0, pit_rate: 1.0 }
-      ])
+      setTaxGroups([...SYSTEM_TAX_GROUP_FALLBACK])
     } finally {
       setLoadingTaxGroups(false)
     }
