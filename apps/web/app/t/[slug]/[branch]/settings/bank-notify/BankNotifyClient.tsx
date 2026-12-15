@@ -7,7 +7,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Smartphone, ShieldCheck, ShieldOff, Inbox, Plus, Download, Zap, Hand, RefreshCw } from 'lucide-react'
+import { Smartphone, ShieldCheck, ShieldOff, ShieldAlert, Inbox, Plus, Download, Zap, Hand, RefreshCw } from 'lucide-react'
+import { ReconcileCard } from './ReconcileCard'
 import { SlideOver } from '@/app/components/ui/SlideOver'
 import { EmptyState } from '@/app/components/ui/EmptyState'
 import { useConfirm } from '@/app/components/ui/ConfirmProvider'
@@ -31,6 +32,7 @@ interface Device {
   last_seen_at: string | null
   revoked_at: string | null
   suspended_at: string | null
+  suspended_reason: string | null
   signal_count: number
 }
 
@@ -278,6 +280,27 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
     })
   }
 
+  async function resume(d: Device) {
+    await confirm({
+      title: `Mở khoá "${d.name}"?`,
+      description:
+        `ONI đã tạm khoá máy này: ${d.suspended_reason || 'hoạt động bất thường'}. ` +
+        'Chỉ mở khoá khi bạn biết vì sao (ví dụ Phím tắt bị lỗi và đã sửa). Nếu nghi máy bị người khác dùng, hãy Thu hồi.',
+      confirmLabel: 'Mở khoá',
+      onConfirm: async () => {
+        try {
+          await fetchJson(`/api/shops/${shopId}/bank-notify/devices/${d.id}/resume`, { method: 'POST' })
+          toast.success('Đã mở khoá thiết bị')
+          queryClient.invalidateQueries({ queryKey: ['bank-notify-devices', shopId] })
+          queryClient.invalidateQueries({ queryKey: ['bank-notify-report', shopId] })
+        } catch (e) {
+          toast.error((e as Error).message)
+          throw e
+        }
+      },
+    })
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -383,16 +406,36 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
                 <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                   <div className="min-w-0">
                     <p className="flex items-center gap-2 font-medium text-slate-800">
-                      {d.revoked_at ? <ShieldOff className="h-4 w-4 text-slate-400" /> : <ShieldCheck className="h-4 w-4 text-emerald-500" />}
+                      {d.revoked_at ? <ShieldOff className="h-4 w-4 text-slate-400" />
+                        : d.suspended_at ? <ShieldAlert className="h-4 w-4 text-rose-500" />
+                        : <ShieldCheck className="h-4 w-4 text-emerald-500" />}
                       {d.name}
                       {d.revoked_at && <span className="rounded bg-slate-100 px-1.5 text-xs font-normal text-slate-500">Đã thu hồi</span>}
+                      {!d.revoked_at && d.suspended_at && (
+                        <span className="rounded bg-rose-50 px-1.5 text-xs font-normal text-rose-600 ring-1 ring-rose-200">Tạm khoá</span>
+                      )}
                     </p>
+                    {!d.revoked_at && d.suspended_at && (
+                      <p className="mt-0.5 text-xs text-rose-600">
+                        Tạm khoá lúc {when(d.suspended_at)}: {d.suspended_reason || 'hoạt động bất thường'}. Máy không gửi được tin cho tới khi mở khoá.
+                      </p>
+                    )}
                     <p className="mt-0.5 text-xs text-slate-500">
                       {d.fund_name || 'Quỹ'} {d.bank_name ? `· ${d.bank_name}` : ''} · …{d.account_tail} · kết nối {when(d.created_at)} · tin gần nhất{' '}
                       {when(d.last_seen_at)} · {d.signal_count} tin
                     </p>
                   </div>
                   {!d.revoked_at && (
+                    <div className="flex gap-2">
+                    {d.suspended_at && isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => resume(d)}
+                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+                      >
+                        Mở khoá
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => revoke(d)}
@@ -400,6 +443,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
                     >
                       Thu hồi
                     </button>
+                    </div>
                   )}
                 </li>
               ))}
@@ -562,6 +606,8 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
           </div>
         )}
       </section>
+
+      <ReconcileCard shopId={shopId} />
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
         <h2 className="mb-2 font-medium text-slate-800">Cài Phím tắt ONI trên iPhone</h2>

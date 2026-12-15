@@ -21,6 +21,11 @@ export const PAIRING_TTL_MINUTES = 10
 export const MAX_DEVICES_PER_BRANCH = 5
 export const RATE_LIMIT_PER_MINUTE = 60
 export const MESSAGE_RETENTION_DAYS = 90
+/** A paired phone is suspended when, within an hour, it sends this many unreadable notices */
+export const SUSPEND_AFTER_UNREADABLE = 10
+/** ...or this many notices of another account / reused event ids (counted by the ingest route) */
+export const SUSPEND_AFTER_MISMATCH = 3
+export const SUSPEND_AFTER_CONFLICT = 3
 const KEY_PREFIX = 'oni_dev'
 
 export const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
@@ -160,9 +165,17 @@ export type IngestOutcome =
       http: 202; status: 'received'; signal_id: string; match_status: string; amount: number | null; match_reason: string | null; device_name: string
       /** Set when the notice was posted straight to the ledger (auto mode) */
       posted?: Extract<SettleResult, { kind: 'posted' }>
+      /** Internal: the reporting device, and why it was suspended by this notice (if it was) */
+      device_id?: string
+      suspended?: string
     }
   | { http: 202; status: 'duplicate' | 'ignored'; reason?: string }
-  | { http: 400 | 401 | 409 | 422 | 429; status: 'error'; error: string }
+  | {
+      http: 400 | 401 | 409 | 422 | 429; status: 'error'; error: string
+      /** Internal (never sent back): the device behind a 409/422/429, and why it was suspended now */
+      device?: { id: string; name: string }
+      suspended?: string
+    }
 
 export function validateIngestBody(body: any): { ok: true; value: IngestBody } | { ok: false; error: string } {
   if (!body || typeof body !== 'object') return { ok: false, error: 'Body phải là JSON object' }
@@ -209,7 +222,15 @@ export async function ingestNotification(
       `SELECT count(*)::int AS n FROM bank_signals WHERE tenant_id = $1 AND device_id = $2 AND received_at > ($3::timestamp - interval '1 minute')`,
       [tenantId, device.id, now],
     )
-    if (Number(rate?.n || 0) >= RATE_LIMIT_PER_MINUTE) return { http: 429, status: 'error', error: 'Quá nhiều tin trong 1 phút' }
+    if (Number(rate?.n || 0) >= RATE_LIMIT_PER_MINUTE) {
+      // A Shortcut never sends this many on its own: stop the device until the owner looks at it
+      const why = `Gửi quá ${RATE_LIMIT_PER_MINUTE} tin trong 1 phút`
+      const done = await suspendDeviceTx(tx, input.shopId, device.id, why, now)
+      return {
+        http: 429, status: 'error', error: 'Quá nhiều tin trong 1 phút',
+        device: { id: device.id, name: device.name }, suspended: done ? why : undefined,
+      }
+    }
 
     await tx.query(`UPDATE bank_notify_devices SET last_seen_at = $1::timestamp WHERE id = $2 AND tenant_id = $3`, [now, device.id, tenantId])
 
@@ -220,7 +241,10 @@ export async function ingestNotification(
     }
     if (parsed.ok && parsed.direction === 'out') return { http: 202, status: 'ignored', reason: 'outgoing' }
     if (parsed.ok && !accountMatches(device.account_number, parsed.accountTail)) {
-      return { http: 422, status: 'error', error: 'Tài khoản trong tin không khớp tài khoản đã gắn với thiết bị' }
+      return {
+        http: 422, status: 'error', error: 'Tài khoản trong tin không khớp tài khoản đã gắn với thiết bị',
+        device: { id: device.id, name: device.name },
+      }
     }
 
     // The account balance is private to the owner and never needed: mask it before anything is stored.
@@ -295,7 +319,20 @@ export async function ingestNotification(
       )
       return prev?.payload_hash === payloadHash
         ? { http: 202, status: 'duplicate' }
-        : { http: 409, status: 'error', error: 'event_id đã dùng cho một tin khác' }
+        : { http: 409, status: 'error', error: 'event_id đã dùng cho một tin khác', device: { id: device.id, name: device.name } }
+    }
+    // A stream of notices nobody can read (garbage, a broken or tampered Shortcut) suspends the device
+    let suspended: string | undefined
+    if (!parsed.ok) {
+      const [bad] = await tx.query(
+        `SELECT count(*)::int AS n FROM bank_signals
+          WHERE tenant_id = $1 AND device_id = $2 AND parse_status = 'failed' AND received_at > ($3::timestamp - interval '1 hour')`,
+        [tenantId, device.id, now],
+      )
+      if (Number(bad?.n || 0) >= SUSPEND_AFTER_UNREADABLE) {
+        const why = `${SUSPEND_AFTER_UNREADABLE} tin không đọc được trong 1 giờ`
+        if (await suspendDeviceTx(tx, input.shopId, device.id, why, now)) suspended = why
+      }
     }
     // Auto mode: a notice from the owner's paired phone that names exactly one open QR, on the bound
     // account, under the per-transfer limit, is posted at once (same path as a person confirming).
@@ -309,7 +346,7 @@ export async function ingestNotification(
         return {
           http: 202, status: 'received', signal_id: signalId, match_status: 'confirmed',
           amount: parsed.amount, match_reason: out.status === 'posted' ? `Tự ghi sổ vào ${out.code}` : out.reason,
-          device_name: device.name, posted: out.status === 'posted' ? out.result : undefined,
+          device_name: device.name, posted: out.status === 'posted' ? out.result : undefined, device_id: device.id,
         }
       }
       if (settings.auto_post) reason = `${reason}. Vượt ngưỡng tự ghi sổ ${settings.auto_max_amount.toLocaleString('vi-VN')}đ, cần xác nhận`
@@ -320,6 +357,122 @@ export async function ingestNotification(
     return {
       http: 202, status: 'received', signal_id: signalId, match_status: matchStatus,
       amount: parsed.ok ? parsed.amount : null, match_reason: reason, device_name: device.name,
+      device_id: device.id, suspended,
+    }
+  })
+}
+
+// ───────────────────────────── Suspension ─────────────────────────────
+// A suspended device gets the same 401 as an unknown key. Only the owner lifts it (or revokes the device).
+
+async function suspendDeviceTx(tx: TransactionClient, shopId: string, deviceId: string, reason: string, now: string) {
+  const rows = await tx.query(
+    `UPDATE bank_notify_devices SET suspended_at = $4::timestamp, suspended_reason = $5, updated_at = $4::timestamp
+      WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 AND revoked_at IS NULL AND suspended_at IS NULL RETURNING id`,
+    [tx.tenantId ?? '', shopId, deviceId, now, reason.slice(0, 255)],
+  )
+  return rows.length > 0
+}
+
+/** Suspend a device (used by the ingest route for counters kept outside this database). True if it was active. */
+export async function suspendDevice(connector: IDataConnector, shopId: string, deviceId: string, reason: string) {
+  return requireTx(connector).withTransaction((tx) => suspendDeviceTx(tx, shopId, deviceId, reason, gmt7()))
+}
+
+export async function resumeDevice(connector: IDataConnector, shopId: string, deviceId: string) {
+  return requireTx(connector).withTransaction(async (tx) => {
+    const rows = await tx.query(
+      `UPDATE bank_notify_devices SET suspended_at = NULL, suspended_reason = NULL, updated_at = $4::timestamp
+        WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 AND revoked_at IS NULL AND suspended_at IS NOT NULL RETURNING id, name`,
+      [tx.tenantId ?? '', shopId, deviceId, gmt7()],
+    )
+    if (!rows[0]) throw new PaymentRequestError(409, 'Thiết bị không bị tạm khoá hoặc đã thu hồi')
+    return { id: rows[0].id as string, name: rows[0].name as string }
+  })
+}
+
+// ───────────────────────────── Reconciliation ─────────────────────────────
+
+export interface ReconciliationBucket { count: number; amount: number }
+export interface Reconciliation {
+  date: string
+  received: ReconciliationBucket
+  auto_posted: ReconciliationBucket
+  confirmed: ReconciliationBucket
+  pending: ReconciliationBucket
+  unreadable: ReconciliationBucket
+  rejected: ReconciliationBucket
+  reversed: ReconciliationBucket
+  /** Money posted to QR payment requests that day, by source (SePay, iPhone); a twin counts once */
+  by_source: Record<string, ReconciliationBucket>
+  pending_items: Array<{ id: string; received_at: string; amount: number | null; content: string | null; match_status: string; device_name: string | null }>
+  suspended_devices: Array<{ id: string; name: string; reason: string | null; since: string }>
+}
+
+const bucket = (r: any): ReconciliationBucket => ({ count: Number(r?.n || 0), amount: Number(r?.amt || 0) })
+
+/** Day summary for the owner: what the phones reported and what became of it. `date` is YYYY-MM-DD (GMT+7). */
+export async function getReconciliation(connector: IDataConnector, shopId: string, date: string): Promise<Reconciliation> {
+  return requireTx(connector).withTransaction(async (tx) => {
+    const t = tx.tenantId ?? ''
+    const day = [t, shopId, date]
+    const [agg] = await tx.query(
+      `SELECT count(*)::int AS n_all, COALESCE(sum(amount), 0) AS a_all,
+              count(*) FILTER (WHERE match_status = 'confirmed' AND resolved_by = 'auto')::int AS n_auto,
+              COALESCE(sum(amount) FILTER (WHERE match_status = 'confirmed' AND resolved_by = 'auto'), 0) AS a_auto,
+              count(*) FILTER (WHERE match_status = 'confirmed' AND resolved_by IS DISTINCT FROM 'auto')::int AS n_conf,
+              COALESCE(sum(amount) FILTER (WHERE match_status = 'confirmed' AND resolved_by IS DISTINCT FROM 'auto'), 0) AS a_conf,
+              count(*) FILTER (WHERE parse_status = 'ok' AND match_status IN ('unmatched', 'suggested', 'possible_duplicate'))::int AS n_pend,
+              COALESCE(sum(amount) FILTER (WHERE parse_status = 'ok' AND match_status IN ('unmatched', 'suggested', 'possible_duplicate')), 0) AS a_pend,
+              count(*) FILTER (WHERE parse_status = 'failed' AND match_status <> 'rejected')::int AS n_bad,
+              count(*) FILTER (WHERE match_status = 'rejected')::int AS n_rej,
+              COALESCE(sum(amount) FILTER (WHERE match_status = 'rejected'), 0) AS a_rej
+         FROM bank_signals
+        WHERE tenant_id = $1 AND branch_id = $2 AND source = 'iphone'
+          AND received_at >= $3::date AND received_at < ($3::date + 1)`,
+      day,
+    )
+    const [rev] = await tx.query(
+      `SELECT count(*)::int AS n, COALESCE(sum(amount), 0) AS amt FROM payment_request_receipts
+        WHERE tenant_id = $1 AND branch_id = $2 AND reversed_at >= $3::date AND reversed_at < ($3::date + 1)`,
+      day,
+    )
+    const src = await tx.query(
+      `SELECT source, count(*)::int AS n, COALESCE(sum(amount), 0) AS amt FROM payment_request_receipts
+        WHERE tenant_id = $1 AND branch_id = $2 AND twin_of IS NULL AND reversed_at IS NULL
+          AND created_at >= $3::date AND created_at < ($3::date + 1)
+        GROUP BY source`,
+      day,
+    )
+    const items = await tx.query(
+      `SELECT s.id, s.received_at, s.amount, s.content, s.match_status, d.name AS device_name
+         FROM bank_signals s LEFT JOIN bank_notify_devices d ON d.id = s.device_id AND d.tenant_id = s.tenant_id
+        WHERE s.tenant_id = $1 AND s.branch_id = $2 AND s.parse_status = 'ok'
+          AND s.match_status IN ('unmatched', 'suggested', 'possible_duplicate')
+          AND s.received_at >= $3::date AND s.received_at < ($3::date + 1)
+        ORDER BY s.received_at DESC LIMIT 20`,
+      day,
+    )
+    const susp = await tx.query(
+      `SELECT id, name, suspended_reason, suspended_at FROM bank_notify_devices
+        WHERE tenant_id = $1 AND branch_id = $2 AND revoked_at IS NULL AND suspended_at IS NOT NULL ORDER BY suspended_at DESC`,
+      [t, shopId],
+    )
+    return {
+      date,
+      received: { count: Number(agg?.n_all || 0), amount: Number(agg?.a_all || 0) },
+      auto_posted: { count: Number(agg?.n_auto || 0), amount: Number(agg?.a_auto || 0) },
+      confirmed: { count: Number(agg?.n_conf || 0), amount: Number(agg?.a_conf || 0) },
+      pending: { count: Number(agg?.n_pend || 0), amount: Number(agg?.a_pend || 0) },
+      unreadable: { count: Number(agg?.n_bad || 0), amount: 0 },
+      rejected: { count: Number(agg?.n_rej || 0), amount: Number(agg?.a_rej || 0) },
+      reversed: bucket(rev),
+      by_source: Object.fromEntries(src.map((r: any) => [r.source, bucket(r)])),
+      pending_items: items.map((r: any) => ({
+        id: r.id, received_at: String(r.received_at), amount: r.amount == null ? null : Number(r.amount),
+        content: r.content, match_status: r.match_status, device_name: r.device_name,
+      })),
+      suspended_devices: susp.map((r: any) => ({ id: r.id, name: r.name, reason: r.suspended_reason, since: String(r.suspended_at) })),
     }
   })
 }

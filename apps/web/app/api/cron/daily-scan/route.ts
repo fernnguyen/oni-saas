@@ -3,6 +3,8 @@ import { getSupabaseAdminClient } from '../../../../lib/server/supabaseAdmin';
 import { dispatchNotification } from '../../../../lib/server/notifications';
 import { getConnectorForShop } from '../../../../lib/server/connectorFactory';
 import { startOfDay, endOfDay, format } from 'date-fns';
+import { getReconciliation } from '../../../../lib/server/bankNotify/service';
+import { gmt7, supportsPaymentRequests } from '../../../../lib/server/paymentRequests/service';
 
 export async function GET(req: NextRequest) {
   return handleCron(req);
@@ -67,7 +69,7 @@ async function handleCron(req: NextRequest) {
 
   const allResults = await Promise.all(promises);
   const results = allResults.filter(
-    (r: any) => r.error || r.dailyDigestSent || r.expiringBatchesAlertsSent > 0 || r.outOfStockAlertsSent > 0
+    (r: any) => r.error || r.dailyDigestSent || r.bankNotifyDigestSent || r.expiringBatchesAlertsSent > 0 || r.outOfStockAlertsSent > 0
   );
 
   return NextResponse.json({ success: true, processedShops: allResults.length, results });
@@ -76,6 +78,7 @@ async function handleCron(req: NextRequest) {
 async function processShopDailyScan(admin: any, shop: any, events: any[], settings: any) {
   const result = {
     dailyDigestSent: false,
+    bankNotifyDigestSent: false,
     expiringBatchesAlertsSent: 0,
     outOfStockAlertsSent: 0,
   };
@@ -130,6 +133,15 @@ async function processShopDailyScan(admin: any, shop: any, events: any[], settin
         });
         result.dailyDigestSent = true;
       }
+    }
+  }
+
+  // -- 1b. IPHONE TRANSFER NOTICES: day reconciliation (only shops that turned the event on) --
+  if (events?.find((e: any) => e.event_name === 'BANK_NOTIFY_DIGEST')?.is_enabled) {
+    try {
+      result.bankNotifyDigestSent = await sendBankNotifyDigest(shop, shopDomainUrl);
+    } catch (e: any) {
+      console.error(`[daily-scan] bank-notify digest failed for ${shopId}:`, e?.message);
     }
   }
 
@@ -210,4 +222,31 @@ async function processShopDailyScan(admin: any, shop: any, events: any[], settin
   }
 
   return result;
+}
+
+const vnd = (n: number) => `${n.toLocaleString('vi-VN')}đ`;
+
+/** Summary of what the paired iPhones reported today and what is still waiting for a person. */
+async function sendBankNotifyDigest(shop: any, shopDomainUrl: string): Promise<boolean> {
+  const connector = await getConnectorForShop(shop.id, shop.tenant_id);
+  if (!supportsPaymentRequests(connector)) return false;
+  const date = gmt7().slice(0, 10);
+  const r = await getReconciliation(connector, shop.id, date);
+  if (r.received.count === 0 && r.suspended_devices.length === 0) return false;
+  const lines = [
+    `Ngày ${date.split('-').reverse().join('/')}:`,
+    `- iPhone báo: ${r.received.count} tin, ${vnd(r.received.amount)}`,
+    `- Tự ghi sổ: ${r.auto_posted.count} (${vnd(r.auto_posted.amount)})`,
+    `- Đã xác nhận tay: ${r.confirmed.count} (${vnd(r.confirmed.amount)})`,
+    `- Chưa xử lý: ${r.pending.count} (${vnd(r.pending.amount)})`,
+  ];
+  if (r.reversed.count) lines.push(`- Đã hoàn tác: ${r.reversed.count} (${vnd(r.reversed.amount)})`);
+  if (r.unreadable.count) lines.push(`- Không đọc được: ${r.unreadable.count} tin`);
+  if (r.suspended_devices.length) lines.push(`- iPhone đang tạm khoá: ${r.suspended_devices.map((d) => d.name).join(', ')}`);
+  await dispatchNotification(shop.tenant_id, shop.id, 'BANK_NOTIFY_DIGEST', {
+    title: `🧾 Đối soát chuyển khoản - ${shop.name}`,
+    message: lines.join('\n'),
+    url: `${shopDomainUrl}/settings/bank-notify`,
+  });
+  return true;
 }

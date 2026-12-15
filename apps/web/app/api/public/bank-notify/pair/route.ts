@@ -6,9 +6,10 @@ import { dispatchNotification } from '@/lib/server/notifications'
 import { completePairing } from '@/lib/server/bankNotify/service'
 import { requestOrigin } from '@/lib/server/bankNotify/owner'
 import { supportsPaymentRequests } from '@/lib/server/paymentRequests/service'
+import { badPairCounter, clientIp, ipBlocked, recordBadAttempt } from '@/lib/server/bankNotify/guard'
 
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }
-const invalid = () =>
+const invalidResponse = () =>
   NextResponse.json({ error: 'Mã kết nối không hợp lệ hoặc đã hết hạn. Tạo mã mới trong Cài đặt › Thông báo chuyển khoản.' }, { status: 410, headers: NO_STORE })
 
 /** Opened with the phone camera instead of the ONI Shortcut: explain, never pair on GET. */
@@ -24,7 +25,12 @@ export async function GET() {
  * Returns the device key (shown nowhere else, stored only as a hash) and where to send notifications.
  */
 export async function POST(req: NextRequest) {
+  const ipCounter = badPairCounter(clientIp(req.headers))
+  const invalid = async () => { await recordBadAttempt(ipCounter); return invalidResponse() }
   try {
+    if (await ipBlocked(ipCounter)) {
+      return NextResponse.json({ error: 'Thử quá nhiều lần, đợi ít phút rồi quét lại mã.' }, { status: 429, headers: NO_STORE })
+    }
     const sp = req.nextUrl.searchParams
     const body = await req.json().catch(() => ({} as Record<string, unknown>))
     const shopId = String(sp.get('s') ?? body?.s ?? '')
