@@ -7,7 +7,7 @@ Build the two ONI iPhone Shortcut templates (docs/IPHONE-SHORTCUT-TEMPLATE.md) f
 
 Signing uses macOS `shortcuts sign --mode anyone` (needs a Mac signed in to iCloud). iOS only imports signed files.
 The templates hold no secret: the device key is created when the owner scans the one-time pairing QR and is kept in
-a file on the iPhone (Shortcuts/ONI/device.json).
+a file on the iPhone (Shortcuts/ONI/device.txt).
 """
 import argparse
 import os
@@ -19,7 +19,8 @@ import uuid
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT_DIR = os.path.join(ROOT, 'apps', 'web', 'public', 'shortcuts')
-DEVICE_FILE = 'ONI/device.json'
+# iOS saves text as .txt whatever the path says (device.json became device.txt), so name it that way
+DEVICE_FILE = 'ONI/device.txt'
 OBJ = '￼'  # placeholder a variable occupies inside a text field
 
 
@@ -160,7 +161,7 @@ def notify_shortcut():
     actions = [
         action('comment', WFCommentActionText=(
             'ONI – Gửi thông báo chuyển khoản. Chạy từ Tự động hoá "Khi tôi nhận được thông báo từ" app ngân hàng, '
-            'đầu vào là thông báo. Chạy "ONI – Kết nối iPhone" trước. Không chỉnh khoá trong tệp ONI/device.json.')),
+            'đầu vào là thông báo. Chạy "ONI – Kết nối iPhone" trước. Không chỉnh khoá trong tệp ONI/device.txt.')),
         action('documentpicker.open', UUID=file_, WFGetFilePath=DEVICE_FILE, WFShowFilePicker=False,
                WFFileErrorIfNotFound=False),
         *if_no_value(output_ref(file_, 'File'), [

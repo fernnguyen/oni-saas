@@ -33,7 +33,7 @@ NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL=https://www.icloud.com/shortcuts/…
 | 3 | Lấy giá trị từ điển | Khoá `device_key` từ *Nội dung URL* |
 | 4 | Nếu *Giá trị từ điển* không có giá trị | Hiện thông báo `error` của phản hồi, Dừng phím tắt |
 | 5 | Văn bản | `{"key":"[device_key]","url":"[ingest_url]"}` (hai biến lấy từ phản hồi) |
-| 6 | Lưu tệp | Vào `Shortcuts/ONI/device.json`, **Ghi đè nếu tệp tồn tại**, tắt *Hỏi nơi lưu* |
+| 6 | Lưu tệp | Vào `Shortcuts/ONI/device.txt` (iOS lưu văn bản thành `.txt`), **Ghi đè nếu tệp tồn tại**, tắt *Hỏi nơi lưu* |
 | 7 | Hiện thông báo | `Đã kết nối với [shop_name], tài khoản …[account_tail]` |
 
 ## 2. "ONI – Gửi thông báo chuyển khoản"
@@ -42,7 +42,7 @@ Nhận đầu vào là thông báo hoặc văn bản (tự động hoá truyền
 
 | # | Hành động | Cấu hình |
 |---|---|---|
-| 1 | Lấy tệp | `ONI/device.json`; không có → thông báo "ONI chưa kết nối", Dừng phím tắt |
+| 1 | Lấy tệp | `ONI/device.txt`; không có → thông báo "ONI chưa kết nối", Dừng phím tắt |
 | 2 | Lấy từ điển từ đầu vào | từ tệp ở bước 1; lấy giá trị `key`, `url` |
 | 3 | Lấy văn bản từ đầu vào | *Đầu vào phím tắt*; rỗng → Dừng phím tắt |
 | 4 | Tạo hàm băm | SHA256 của văn bản ở bước 3 |
@@ -59,7 +59,7 @@ Không hiện thông báo khi thành công (tránh làm phiền mỗi lần ti�
 ## Lưu ý an toàn cho chủ shop
 
 - Chỉ quét mã kết nối bằng Phím tắt ONI, không bằng Camera; mã dùng một lần, hết hạn sau 10 phút.
-- Nếu dùng chung Apple ID với người khác, tắt đồng bộ iCloud Drive cho thư mục Phím tắt: tệp `device.json` có thể
+- Nếu dùng chung Apple ID với người khác, tắt đồng bộ iCloud Drive cho thư mục Phím tắt: tệp `device.txt` có thể
   đồng bộ sang máy khác.
 - Mất máy / đổi máy: *Thu hồi* thiết bị trong Oni, rồi kết nối lại.
 - Tin từ iPhone chỉ là **gợi ý** trong Oni; tiền chưa được ghi sổ cho tới khi thu ngân xác nhận (P3).

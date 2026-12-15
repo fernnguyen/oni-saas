@@ -25,8 +25,8 @@ interface Props {
 
 // Signed templates built by scripts/shortcuts/build_shortcuts.py and served from public/shortcuts.
 // An iCloud link in NEXT_PUBLIC_ONI_SHORTCUT_* (a template rebuilt on an iPhone) takes precedence.
-const templatePairUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL || '/shortcuts/oni-ket-noi-iphone.shortcut'
-const templateNotifyUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL || '/shortcuts/oni-gui-thong-bao-chuyen-khoan.shortcut'
+const templatePairUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL || '/api/public/shortcuts/oni-ket-noi-iphone'
+const templateNotifyUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL || '/api/public/shortcuts/oni-gui-thong-bao-chuyen-khoan'
 
 /** QR of a download link, so the owner can open it on the iPhone from a computer screen */
 function DownloadQr({ href, label }: { href: string; label: string }) {
