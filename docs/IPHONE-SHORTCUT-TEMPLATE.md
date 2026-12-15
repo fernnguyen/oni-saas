@@ -5,8 +5,11 @@ sinh bởi `scripts/shortcuts/build_shortcuts.py`). Nó mang sẵn trigger "Khi 
 
 - **Bấm ▶, chưa kết nối:** lấy link kết nối từ bộ nhớ tạm (nút "Sao chép link kết nối" trong ONI, cho người chỉ có iPhone) hoặc quét
   mã QR "Kết nối iPhone", POST để lấy khoá, lưu `ONI/device.txt`, rồi gửi tin thử.
-- **Bấm ▶, đã kết nối:** gửi tin thử `ONI-KIEM-TRA-KET-NOI`, hiện "Kết nối thành công" hoặc lý do lỗi (kèm OK để kết nối lại).
-- **Tự động hoá chạy (có thông báo):** gửi thông báo tới ONI, im lặng. Chưa kết nối thì chỉ hiện một thông báo nhắc, không mở camera.
+- **Bấm ▶, đã kết nối:** gửi tin với nội dung rỗng; ONI coi đó là tin thử và trả `message` ("Kết nối thành công") hoặc
+  `alert_error` (lý do, kèm OK để kết nối lại). Phím tắt chỉ hiện hộp thông báo khi có một trong hai trường này. iOS có thể coi văn
+  bản rỗng là "có giá trị", nên Phím tắt không tự phân biệt chạy tay và chạy từ tự động hoá.
+- **Tự động hoá chạy (có thông báo):** gửi thông báo tới ONI, im lặng (ONI không trả hai trường trên cho tin thật).
+- Lần đầu gửi, iOS hỏi cho phép gửi văn bản tới `<shop>.oni.vn`: chọn **Luôn cho phép**. Hộp này hiện cả khoá thiết bị, không chụp gửi.
 
 Cài đặt › Đối soát tự động hướng dẫn 3 bước có nút Tiếp: tải phím tắt → chọn ngân hàng và kết nối → bật tự động hoá.
 Các mục dưới đây mô tả thiết kế cũ (hai Phím tắt) để tham khảo.
@@ -82,7 +85,7 @@ nào, và không hiển thị số dư ở đâu. Các mã hash lưu trong ONI c
 
 ## Tin thử kết nối
 
-Chạy tay "ONI – Gửi thông báo chuyển khoản" (không có thông báo làm đầu vào) gửi `{"event_id":"oni-test-connection","message":"ONI-KIEM-TRA-KET-NOI"}`.
+Chạy tay "ONI – Gửi thông báo chuyển khoản" gửi `message` rỗng (server đổi thành `ONI-KIEM-TRA-KET-NOI`; gửi thẳng chuỗi này cũng được).
 ONI kiểm tra khoá và chế độ của chi nhánh, chỉ cập nhật `last_seen_at` của thiết bị (không tạo tin, không ghi sổ) và trả
 `{"status":"test","message":"iPhone … đã kết nối với ONI – <shop>…"}`. Khoá sai/thu hồi/tạm khoá trả 401, chi nhánh đang dùng
 SePay trả 403, cả hai kèm `error` để Phím tắt hiện cho chủ shop. Bước 4 trong Cài đặt › Đối soát tự động chờ `last_seen_at`

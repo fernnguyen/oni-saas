@@ -149,7 +149,8 @@ export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconc
                 chuyển khoản iPhone sẽ dừng lại để hỏi. Không chụp hay gửi màn hình này cho ai: nó hiện khoá của iPhone.
               </li>
               <li>
-                iPhone hiện <Ui>Kết nối thành công</Ui>, và bước này trên trang chuyển màu xanh.
+                iPhone hiện <Ui>Kết nối thành công</Ui>, và bước này trên trang chuyển màu xanh. iPhone đã từng kết nối với ONI thì phím tắt bỏ qua
+                bước quét mã và báo thành công luôn.
               </li>
             </ol>
             {tested ? (
