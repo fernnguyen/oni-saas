@@ -4,6 +4,18 @@ import { getSupabaseAdminClient } from '@/lib/server/supabaseAdmin';
 import { getConnectorForShop } from '@/lib/server/connectorFactory';
 import { invalidate } from '@/lib/server/cache';
 import { dispatchNotification } from '@/lib/server/notifications';
+import {
+  extractOrderRef,
+  parseSepayPayload,
+  postSepayPaymentLegacy,
+  postSepayPaymentTx,
+  SepayPostError,
+  verifySepayAuth,
+  type PostResult,
+  type SepayTransfer,
+} from '@/lib/server/sepay/webhook';
+
+const MAX_BODY_BYTES = 64 * 1024;
 
 function getGMT7Time() {
   const d = new Date();
@@ -13,310 +25,154 @@ function getGMT7Time() {
 
 export async function POST(req: NextRequest) {
   const admin = getSupabaseAdminClient();
-  let body: any = null;
   let shopId = '';
-  let targetShop: any = null;
   let shopConnector: any = null;
-  let code = '';
-  let gateway = '';
-  let accountNumber = '';
-  let transferAmount = 0;
-  let transferType = 'in';
-  let content = '';
+  let transfer: SepayTransfer | null = null;
   let resolvedOrderNo = '';
 
-  const sp = req.nextUrl.searchParams;
-  const token = sp.get('token') || '';
-
-  // Function to insert log in db
+  // Never logs the token, keys or the raw payload.
   async function writeLog(status: string, errMsg?: string) {
     if (!shopConnector) return;
     try {
       await shopConnector.create('sepay-webhook-logs', {
         id: `SWL-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         branch_id: shopId,
-        transaction_id: code || '',
-        bank_account: accountNumber || '',
-        transfer_amount: String(transferAmount),
-        transfer_type: transferType || '',
-        content: content || '',
-        gateway: gateway || '',
+        transaction_id: transfer?.reference || '',
+        bank_account: transfer?.accountNumber || '',
+        transfer_amount: String(transfer?.amount ?? 0),
+        transfer_type: transfer?.direction || '',
+        content: transfer?.content || '',
+        gateway: transfer?.gateway || '',
         reference_code: resolvedOrderNo || '',
         status,
         error_message: errMsg || '',
       });
     } catch (logErr) {
-      console.error('[SEPAY Webhook Logs] Failed to write database log:', logErr);
+      console.error('[SEPAY Webhook] Failed to write database log:', logErr);
     }
   }
 
   try {
-    // 1. Verify token exists
+    // 1. Resolve the shop by its webhook token
+    const token = req.nextUrl.searchParams.get('token') || '';
     if (!token) {
-      console.log('[SEPAY Webhook] Request received without token.');
-      return NextResponse.json({ success: false, error: 'Unauthorized: missing token' }, { status: 401 });
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    // 2. Fetch shop settings by sepay_webhook_token
     const { data: settings } = await admin
       .from('shop_settings')
-      .select('*')
+      .select('shop_id, sepay_auth_method, sepay_webhook_token, sepay_api_key, sepay_hmac_key, sepay_transaction_type, sepay_bank_filter')
       .eq('sepay_webhook_token', token)
       .maybeSingle();
 
     if (!settings) {
-      console.log(`[SEPAY Webhook] No shop settings found matching token: ${token}`);
+      console.warn('[SEPAY Webhook] Rejected request with unknown token.');
       return NextResponse.json({ success: false, error: 'Webhook is disabled or invalid token' }, { status: 403 });
     }
-
     shopId = settings.shop_id;
 
-    // 3. Fetch target shop details
+    // 2. Read the raw body ONCE (HMAC needs the exact bytes) and authenticate before any work
+    const rawBody = await req.text();
+    if (rawBody.length > MAX_BODY_BYTES) {
+      return NextResponse.json({ success: false, error: 'Payload too large' }, { status: 413 });
+    }
+
+    const isSimulation = process.env.NODE_ENV !== 'production'
+      && req.headers.get('X-SePay-Signature') === 'mock-signature-for-settings-simulation';
+    const auth = isSimulation ? { ok: true as const } : verifySepayAuth(settings, req.headers, rawBody);
+
     const { data: shop } = await admin
       .from('shops')
-      .select('id, tenant_id, name')
+      .select('id, tenant_id, name, slug')
       .eq('id', shopId)
       .maybeSingle();
-
     if (!shop) {
       return NextResponse.json({ success: false, error: 'Shop not found' }, { status: 404 });
     }
-
-    targetShop = shop;
-    const tenantId = targetShop.tenant_id;
+    const tenantId = shop.tenant_id;
     shopConnector = await getConnectorForShop(shopId, tenantId);
 
-    // 4. Parse request body
+    if (!auth.ok) {
+      console.warn(`[SEPAY Webhook] Auth failed for shop ${shopId}: ${auth.reason}`);
+      await writeLog('failed', `Unauthorized: ${auth.reason}`);
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+
+    // 3. Parse
+    let body: any;
     try {
-      body = await req.json();
+      body = JSON.parse(rawBody);
     } catch {
       await writeLog('failed', 'Invalid JSON payload');
       return NextResponse.json({ success: false, error: 'Invalid JSON body' }, { status: 400 });
     }
+    transfer = parseSepayPayload(body, rawBody);
 
-    console.log('[SEPAY Webhook] Payload received:', JSON.stringify(body));
-
-    // Support both SePay official format and custom formats
-    content = body.transactionContent || body.content || '';
-    gateway = body.gateway || '';
-    accountNumber = body.accountNumber || body.account_number || '';
-    code = body.code || '';
-
-    // Determine amount and type based on amountIn / amountOut if present
-    const amountIn = parseFloat(body.amountIn);
-    const amountOut = parseFloat(body.amountOut);
-
-    if (!isNaN(amountIn) && amountIn > 0) {
-      transferAmount = amountIn;
-      transferType = 'in';
-    } else if (!isNaN(amountOut) && amountOut > 0) {
-      transferAmount = amountOut;
-      transferType = 'out';
-    } else {
-      transferAmount = parseFloat(body.transferAmount) || 0;
-      transferType = body.transferType || 'in';
-    }
-
-    // 5. Handle inbound transfer check
-    if (transferType !== 'in' || transferAmount <= 0) {
+    // 4. Filters: only inbound money, on the configured account
+    if (transfer.direction !== 'in' || transfer.amount <= 0) {
       await writeLog('ignored', 'Non-inbound or zero-amount transaction ignored');
       return NextResponse.json({ success: true, message: 'Ignore non-inbound transaction' });
     }
-
-    // 6. Security Authentication (HMAC, API Key, etc.)
-    const isSimulation = process.env.NODE_ENV !== 'production' 
-      && req.headers.get('X-SePay-Signature') === 'mock-signature-for-settings-simulation';
-
-    if (!isSimulation) {
-      const authMethod = settings.sepay_auth_method || 'token_query';
-
-      if (authMethod === 'token_query') {
-        const configuredToken = settings.sepay_webhook_token || '';
-        if (configuredToken && token !== configuredToken) {
-          console.log('[SEPAY Webhook] Token mismatch. Forbidden.');
-          await writeLog('failed', 'Unauthorized token (Query Token mismatch)');
-          return NextResponse.json({ success: false, error: 'Unauthorized token (Query Token mismatch)' }, { status: 401 });
-        }
-      } else if (authMethod === 'api_key') {
-        const authHeader = req.headers.get('Authorization') || '';
-        const expectedKey = settings.sepay_api_key || '';
-        if (expectedKey && authHeader !== `Bearer ${expectedKey}`) {
-          console.log('[SEPAY Webhook] API Key mismatch. Forbidden.');
-          await writeLog('failed', 'Unauthorized token (API Key mismatch)');
-          return NextResponse.json({ success: false, error: 'Unauthorized token (API Key mismatch)' }, { status: 401 });
-        }
-      } else if (authMethod === 'hmac') {
-        const hmacKey = settings.sepay_hmac_key || '';
-        if (hmacKey) {
-          try {
-            const crypto = await import('crypto');
-            const rawBody = await req.clone().text();
-            const computedHash = crypto
-              .createHmac('sha256', hmacKey)
-              .update(rawBody)
-              .digest('hex');
-            const receivedSignature = req.headers.get('X-SePay-Signature') || '';
-            if (computedHash !== receivedSignature) {
-              console.log('[SEPAY Webhook] HMAC Signature mismatch. Forbidden.');
-              await writeLog('failed', 'Unauthorized token (HMAC Signature mismatch)');
-              return NextResponse.json({ success: false, error: 'Unauthorized token (HMAC Signature mismatch)' }, { status: 401 });
-            }
-          } catch (cryptoErr: any) {
-            console.error('[SEPAY Webhook] HMAC verification error:', cryptoErr);
-            await writeLog('failed', `HMAC verification failed: ${cryptoErr.message}`);
-            return NextResponse.json({ success: false, error: 'HMAC verification failed' }, { status: 500 });
-          }
-        }
-      }
-    }
-
-    // 7. Parse order number
-    const contentText = String(content).toUpperCase();
-    const orderNoRegex = /(ORD[-_A-Z0-9]+)/i;
-    const match = contentText.match(orderNoRegex);
-    resolvedOrderNo = match ? match[1].trim() : '';
-
-    if (!resolvedOrderNo) {
-      console.log(`[SEPAY Webhook] Could not parse order reference from transfer content: "${content}"`);
-      await writeLog('ignored', 'Could not resolve order reference from transaction content');
-      return NextResponse.json({
-        success: false,
-        error: 'Could not resolve order reference from content',
-      }, { status: 400 });
-    }
-
-    // 8. Apply Transaction Filters
-    const txType = settings.sepay_transaction_type || 'all';
-    if (txType === 'in_only' && transferType !== 'in') {
-      await writeLog('ignored', 'Ignored: Filter configured for Inbound only');
-      return NextResponse.json({ success: true, message: 'Ignored: Filter configured for Inbound only' });
-    }
-    if (txType === 'out_only' && transferType === 'in') {
+    if (settings.sepay_transaction_type === 'out_only') {
       await writeLog('ignored', 'Ignored: Filter configured for Outbound only');
       return NextResponse.json({ success: true, message: 'Ignored: Filter configured for Outbound only' });
     }
-
-    const bankFilter = settings.sepay_bank_filter || '';
-    if (bankFilter && accountNumber && String(accountNumber).trim() !== String(bankFilter).trim()) {
-      console.log(`[SEPAY Webhook] Bank account filter mismatch: received ${accountNumber}, expected ${bankFilter}`);
-      await writeLog('ignored', `Ignored: Transaction belongs to bank ${accountNumber}, filter is ${bankFilter}`);
-      return NextResponse.json({ success: true, message: `Ignored: Transaction belongs to bank ${accountNumber}, filter is ${bankFilter}` });
+    const bankFilter = String(settings.sepay_bank_filter || '').trim();
+    if (bankFilter && transfer.accountNumber !== bankFilter) {
+      await writeLog('ignored', `Ignored: account ${transfer.accountNumber} does not match filter`);
+      return NextResponse.json({ success: true, message: 'Ignored: account does not match filter' });
     }
 
-    console.log(`[SEPAY Webhook] Processing payment for Order ID reference: ${resolvedOrderNo} in shop ${targetShop.name}`);
+    // 5. Resolve the order referenced in the transfer content (this branch only)
+    resolvedOrderNo = extractOrderRef(transfer.content);
+    if (!resolvedOrderNo) {
+      await writeLog('ignored', 'Could not resolve order reference from transaction content');
+      return NextResponse.json({ success: false, error: 'Could not resolve order reference from content' }, { status: 400 });
+    }
 
-    // 9. Fetch order using connector
-    let foundOrder: any = null;
+    let foundOrder: any = await shopConnector.findById('orders', resolvedOrderNo).catch(() => null);
+    for (const field of ['order_no', 'reference_no']) {
+      if (foundOrder) break;
+      const res = await shopConnector.list('orders', { page: 1, limit: 1, filters: { [field]: resolvedOrderNo } });
+      if (res.total > 0) foundOrder = res.data[0];
+    }
+    if (foundOrder && foundOrder.branch_id && foundOrder.branch_id !== shopId) foundOrder = null;
 
-    // A. First try finding directly by Primary Key ID (e.g., ORD-E007393D-10041)
+    if (!foundOrder) {
+      await writeLog('ignored', `Order ${resolvedOrderNo} not found in this branch`);
+      return NextResponse.json({ success: false, error: `Order ${resolvedOrderNo} not found` }, { status: 404 });
+    }
+    const orderId = String(foundOrder.order_id || foundOrder.id);
+
+    // 6. Post idempotently: atomic on Postgres, claim-first elsewhere
+    const postInput = { shopId, orderId, orderNo: resolvedOrderNo, transfer, paidAt: getGMT7Time() };
+    let result: PostResult;
     try {
-      foundOrder = await shopConnector.findById('orders', resolvedOrderNo);
+      result = typeof shopConnector.withTransaction === 'function'
+        ? await shopConnector.withTransaction((tx: any) => postSepayPaymentTx(tx, postInput))
+        : await postSepayPaymentLegacy(shopConnector, { ...postInput, order: foundOrder });
     } catch (err) {
-      console.warn('[SEPAY Webhook] findById search error:', err);
-    }
-
-    // B. Fallback to order_no search if not found
-    if (!foundOrder) {
-      const orderList = await shopConnector.list('orders', {
-        page: 1,
-        limit: 1,
-        filters: { order_no: resolvedOrderNo }
-      });
-      if (orderList.total > 0) {
-        foundOrder = orderList.data[0];
+      if (err instanceof SepayPostError) {
+        await writeLog('ignored', err.message);
+        return NextResponse.json({ success: false, error: err.message }, { status: err.status });
       }
+      throw err;
     }
 
-    // C. Fallback to reference_no / local ID search if still not found
-    if (!foundOrder) {
-      const refList = await shopConnector.list('orders', {
-        page: 1,
-        limit: 1,
-        filters: { reference_no: resolvedOrderNo }
-      });
-      if (refList.total > 0) {
-        foundOrder = refList.data[0];
-      }
+    if (result.kind === 'duplicate') {
+      await writeLog('ignored', `Duplicate delivery of an already processed transfer (${result.paymentId})`);
+      // 200 so SePay stops retrying; nothing was credited again.
+      return NextResponse.json({ success: true, message: 'Duplicate transaction ignored', duplicate: true });
     }
 
-    if (!foundOrder) {
-      console.log(`[SEPAY Webhook] Order "${resolvedOrderNo}" not found in shop database.`);
-      await writeLog('ignored', `Order ${resolvedOrderNo} not found in database`);
-      return NextResponse.json({
-        success: false,
-        error: `Order ${resolvedOrderNo} not found`,
-      }, { status: 404 });
-    }
+    const { settlement } = result;
 
-    const orderId = foundOrder.order_id || foundOrder.id;
-
-    // 10. Update the order as paid, completed
-    const currentPaid = parseFloat(foundOrder.paid_amount || '0');
-    const totalAmount = parseFloat(foundOrder.total_amount || '0');
-    const transferAmt = transferAmount;
-    const newPaid = Math.min(totalAmount, currentPaid + transferAmt);
-    const newDebt = Math.max(0, totalAmount - newPaid);
-    const newStatus = newPaid >= totalAmount ? 'completed' : foundOrder.status;
-
-    await shopConnector.update('orders', orderId, {
-      paid_amount: String(newPaid),
-      debt_amount: String(newDebt),
-      status: newStatus,
-    });
-
-    // 11. Create a payment record
-    const paymentId = `PAY-SEPAY-${Date.now()}`;
-    await shopConnector.create('payments', {
-      id: paymentId,
-      order_id: orderId,
-      order_no: resolvedOrderNo,
-      method: 'bank_transfer',
-      amount: String(transferAmt),
-      reference_no: code,
-      note: `Tự động gạch nợ SEPay: ${gateway} - TK ${accountNumber}`,
-      paid_at: getGMT7Time(),
-    });
-
-    // 12. Create a cashbook receipt record
-    const fundsRes = await shopConnector.list('payment-funds', {
-      filters: { branch_id: shopId },
-      limit: 100
-    });
-    const funds = fundsRes.data as any[];
-    const bankFund = funds.find(f => f.type === 'bank' && f.is_default === 'TRUE') || funds.find(f => f.type === 'bank') || funds[0];
-
-    let balanceAfter = '';
-    if (bankFund) {
-      const currentBal = parseFloat(bankFund.current_balance || '0');
-      const nextBal = currentBal + transferAmt;
-      balanceAfter = String(nextBal);
-
-      await shopConnector.update('payment-funds', bankFund.id, {
-        current_balance: balanceAfter
-      });
-    }
-
-    await shopConnector.create('cashbook', {
-      type: 'receipt',
-      amount: String(transferAmt),
-      method: 'bank_transfer',
-      category: 'sales',
-      reference_id: orderId,
-      reference_name: foundOrder.customer_name || 'Khách lẻ',
-      note: `Thanh toán chuyển khoản tự động SEPay cho đơn hàng ${resolvedOrderNo}`,
-      employee_id: foundOrder.employee_id || '',
-      branch_id: shopId,
-      fund_id: bankFund?.id || '',
-      balance_after_transaction: balanceAfter,
-    });
-
-    // 13. Clear table/room session resources if applicable (hourly vertical)
-    if (foundOrder.metadata) {
+    // 7. Free the table/room only when the order is now fully paid
+    if (settlement.fullyPaid && foundOrder.metadata) {
       try {
         const meta = typeof foundOrder.metadata === 'string' ? JSON.parse(foundOrder.metadata) : foundOrder.metadata;
         const resourceId = meta?.resource_id || meta?.table_id;
         if (resourceId) {
-          console.log(`[SEPAY Webhook] Order linked to resource ${resourceId}. Cleared session.`);
           await shopConnector.update('location-resources', resourceId, {
             status: 'available',
             current_order_id: undefined,
@@ -325,39 +181,41 @@ export async function POST(req: NextRequest) {
           invalidate(shopId, 'location-resources');
         }
       } catch (e) {
-        console.error('Failed to clear linked session resource:', e);
+        console.error('[SEPAY Webhook] Failed to clear linked session resource:', e);
       }
     }
 
-    // 14. Invalidate relevant caches
     invalidate(shopId, 'orders');
     invalidate(shopId, 'payments');
     invalidate(shopId, 'cashbook');
+    invalidate(shopId, 'payment-funds');
 
-    // 15. Dispatch a beautiful desktop/Telegram/Push notification!
-    const path = `/${targetShop.slug}/orders?search=${resolvedOrderNo}`;
+    // 8. Notify
+    const amountText = `+${transfer.amount.toLocaleString('vi-VN')}đ`;
+    const statusText = settlement.fullyPaid
+      ? 'Hoàn tất đơn.'
+      : `Thanh toán một phần, còn nợ ${settlement.newDebt.toLocaleString('vi-VN')}đ.`;
+    const overText = settlement.overpaid > 0
+      ? `\n⚠️ Khách chuyển dư ${settlement.overpaid.toLocaleString('vi-VN')}đ, cần kiểm tra.`
+      : '';
     await dispatchNotification(tenantId, shopId, 'PAYMENT_RECEIVED', {
-      title: `⚡️ Đối soát SEPay thành công - ${targetShop.name}`,
-      message: `Đơn hàng #${resolvedOrderNo} đã được thanh toán tự động qua chuyển khoản!\nSố tiền: +${transferAmt.toLocaleString('vi-VN')}đ\nNgân hàng: ${gateway}\nMã GD: ${code}\nTrạng thái: Hoàn tất đơn & Mở bàn sảnh.`,
-      url: path,
-      data: {
-        order_id: orderId,
-        order_no: resolvedOrderNo
-      }
+      title: `⚡️ Đối soát SEPay thành công - ${shop.name}`,
+      message: `Đơn hàng #${resolvedOrderNo} đã nhận chuyển khoản.\nSố tiền: ${amountText}\nNgân hàng: ${transfer.gateway}\nMã GD: ${transfer.reference}\nTrạng thái: ${statusText}${overText}`,
+      url: `/${shop.slug}/orders?search=${resolvedOrderNo}`,
+      data: { order_id: orderId, order_no: resolvedOrderNo },
     });
 
-    // 16. Write log as success
-    await writeLog('success');
+    await writeLog('success', settlement.overpaid > 0 ? `Overpaid by ${settlement.overpaid}` : undefined);
 
     return NextResponse.json({
       success: true,
       message: `Successfully processed payment for order ${resolvedOrderNo}`,
-      amount: transferAmt,
+      amount: transfer.amount,
       order_id: orderId,
     });
   } catch (e: any) {
-    console.error('[SEPAY Webhook] Fatal error:', e);
-    await writeLog('failed', e.message || 'Internal server error');
-    return NextResponse.json({ success: false, error: e.message || 'Internal server error' }, { status: 500 });
+    console.error('[SEPAY Webhook] Fatal error:', e?.message || e);
+    await writeLog('failed', e?.message || 'Internal server error');
+    return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
   }
 }
