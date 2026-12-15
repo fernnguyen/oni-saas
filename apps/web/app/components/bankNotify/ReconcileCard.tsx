@@ -27,7 +27,7 @@ type Preset = 'today' | 'yesterday' | 'last7' | 'custom'
 const PRESETS: { id: Preset; label: string }[] = [
   { id: 'today', label: 'Hôm nay' },
   { id: 'yesterday', label: 'Hôm qua' },
-  { id: 'last7', label: '7 ngày qua' },
+  { id: 'last7', label: '7 ngày trước' },
   { id: 'custom', label: 'Tuỳ chỉnh' },
 ]
 function presetRange(p: Exclude<Preset, 'custom'>) {
