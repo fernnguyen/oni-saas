@@ -4,8 +4,8 @@ import { getSupabaseAdminClient } from '@/lib/server/supabaseAdmin';
 import { getConnectorForShop } from '@/lib/server/connectorFactory';
 import { invalidate } from '@/lib/server/cache';
 import { dispatchNotification } from '@/lib/server/notifications';
-import { extractRequestCodes } from '@/lib/server/paymentRequests/codes';
-import { PaymentRequestError, settlePaymentRequestTx, type SettleResult } from '@/lib/server/paymentRequests/service';
+import { extractOrderRefs, extractRequestCodes, orderNoVariants } from '@/lib/server/paymentRequests/codes';
+import { findOrderRequestByRefsTx, PaymentRequestError, settlePaymentRequestTx, type SettleResult } from '@/lib/server/paymentRequests/service';
 import {
   extractOrderRef,
   parseSepayPayload,
@@ -167,20 +167,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, message: 'Ignored: account does not match filter' });
     }
 
-    // 5a. Payment request QR (ONI…): order or debt, one QR may take several transfers
+    // 5a. Payment request QR: the ONI code of a debt/order QR, else the order number of an order QR
+    //     (the order's live QR). One QR may take several transfers.
     const requestCodes = extractRequestCodes(transfer.content);
-    if (requestCodes.length > 0 && typeof shopConnector.withTransaction === 'function') {
+    const orderRefs = extractOrderRefs(transfer.content);
+    if ((requestCodes.length > 0 || orderRefs.length > 0) && typeof shopConnector.withTransaction === 'function') {
       const t = transfer;
-      let settled: (SettleResult & { code: string }) | null = null;
+      const incoming = { receiptId: sepayPaymentId(t.txKey), amount: t.amount, reference: t.reference, gateway: t.gateway, source: 'sepay' as const };
+      type Settled = Exclude<SettleResult, { kind: 'no_request' }> & { code: string };
+      let settled: Settled | null = null;
       try {
         for (const code of requestCodes) {
           const r: SettleResult = await shopConnector.withTransaction((tx: any) => settlePaymentRequestTx(tx, {
-            shopId,
-            code,
-            transfer: { receiptId: sepayPaymentId(t.txKey), amount: t.amount, reference: t.reference, gateway: t.gateway, source: 'sepay' },
-            paidAt: getGMT7Time(),
+            shopId, code, transfer: incoming, paidAt: getGMT7Time(),
           }));
           if (r.kind !== 'no_request') { settled = { ...r, code }; break; }
+        }
+        if (!settled && orderRefs.length > 0) {
+          settled = await shopConnector.withTransaction(async (tx: any): Promise<Settled | null> => {
+            // An order that still owes money but has no live QR (old invoice, expired QR) gets one opened
+            const m = await findOrderRequestByRefsTx(tx, shopId, orderRefs, {});
+            if (m.kind !== 'request') return null;
+            const r: SettleResult = await settlePaymentRequestTx(tx, { shopId, code: m.request.code, transfer: incoming, paidAt: getGMT7Time() });
+            return r.kind === 'no_request' ? null : { ...r, code: m.orderNo };
+          });
         }
       } catch (err) {
         if (err instanceof PaymentRequestError) {
@@ -204,19 +214,25 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 5b. Legacy: order number in the transfer content (this branch only)
-    resolvedOrderNo = extractOrderRef(transfer.content);
-    if (!resolvedOrderNo) {
+    // 5b. Order number without a live QR (old invoices, non-Postgres shops): post to the order (this branch only)
+    if (orderRefs.length === 0) {
       await writeLog('ignored', 'Could not resolve order reference from transaction content');
       return NextResponse.json({ success: false, error: 'Could not resolve order reference from content' }, { status: 400 });
     }
 
-    let foundOrder: any = await shopConnector.findById('orders', resolvedOrderNo).catch(() => null);
-    for (const field of ['order_no', 'reference_no']) {
+    let foundOrder: any = null;
+    // As written (ORD-E007393D-10223), then the spellings a bank may have reduced it to
+    const lookups = [...new Set([extractOrderRef(transfer.content), ...orderRefs.flatMap(orderNoVariants)].filter(Boolean))];
+    for (const value of lookups) {
       if (foundOrder) break;
-      const res = await shopConnector.list('orders', { page: 1, limit: 1, filters: { [field]: resolvedOrderNo } });
-      if (res.total > 0) foundOrder = res.data[0];
+      foundOrder = await shopConnector.findById('orders', value).catch(() => null);
+      for (const field of ['order_no', 'reference_no']) {
+        if (foundOrder) break;
+        const res = await shopConnector.list('orders', { page: 1, limit: 1, filters: { [field]: value } });
+        if (res.total > 0) foundOrder = res.data[0];
+      }
     }
+    resolvedOrderNo = foundOrder ? String(foundOrder.order_no || foundOrder.id) : orderRefs[0];
     if (foundOrder && foundOrder.branch_id && foundOrder.branch_id !== shopId) foundOrder = null;
 
     if (!foundOrder) {

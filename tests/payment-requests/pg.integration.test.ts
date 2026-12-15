@@ -6,8 +6,9 @@ import type { Pool as PgPool } from 'pg'
 
 import { PostgresConnector } from '../../packages/adapters/src/postgresAdapter'
 import {
-  cancelPaymentRequest, createPaymentRequest, getPaymentRequest, getPublicPaymentRequest, settlePaymentRequestTx,
+  cancelPaymentRequest, createPaymentRequest, findOrderRequestByRefsTx, reversePaymentReceiptTx, getPaymentRequest, getPublicPaymentRequest, INVOICE_TTL_HOURS, settlePaymentRequestTx,
 } from '../../apps/web/lib/server/paymentRequests/service'
+import { extractOrderRefs } from '../../apps/web/lib/server/paymentRequests/codes'
 
 // Payment requests against a DISPOSABLE Postgres with the current schema (drizzle push):
 //   PAYMENT_TEST_PG_URI=<uri of a db whose name contains "test"> pnpm test:payment-requests
@@ -165,8 +166,9 @@ test('cancelled request does not take money; public view exposes only payer fiel
   await seedOrder('PO-5', { total: 10000, paid: 0 })
   const r = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'PO-5' })
   const pub = await getPublicPaymentRequest(connector, BRANCH, r.request.share_token)
-  assert.deepEqual(Object.keys(pub!).sort(), ['amount', 'bank', 'code', 'expires_at', 'kind', 'order_no', 'paid_amount', 'remaining', 'status'])
+  assert.deepEqual(Object.keys(pub!).sort(), ['amount', 'bank', 'code', 'expires_at', 'kind', 'order_no', 'paid_amount', 'remaining', 'status', 'transfer_content'])
   assert.equal(pub!.status, 'pending')
+  assert.equal(pub!.transfer_content, 'PO-5', 'an order QR is paid with the order number')
   assert.equal(await getPublicPaymentRequest(connector, 'other-branch', r.request.share_token), null)
 
   await cancelPaymentRequest(connector, BRANCH, r.request.id)
@@ -174,4 +176,86 @@ test('cancelled request does not take money; public view exposes only payer fiel
   assert.equal((await settle(r.request.code, 10000)).kind, 'closed')
   assert.equal(await fundBalance(), before)
   assert.equal((await settle('ONIZZZZZZZ', 10000)).kind, 'no_request')
+})
+
+test('order number in the transfer: opens the order QR when none is live, settles on it, guards the edge cases', { skip }, async () => {
+  const byContent = (content: string, create?: { fundId?: string | null }) =>
+    connector.withTransaction((tx) => findOrderRequestByRefsTx(tx, BRANCH, extractOrderRefs(content), create))
+
+  // Invoice sent with the goods, paid days later: no QR is live, the content names the order
+  await seedOrder('ORD-1780000000001', { total: 250000, paid: 0, debt: 250000 })
+  assert.equal((await byContent('MBVCB.99.ORD1780000000001.CT tu 0123')).kind, 'none', 'without create nothing is opened')
+  const m = await byContent('MBVCB.99.ORD1780000000001.CT tu 0123', {})
+  assert.equal(m.kind, 'request')
+  if (m.kind !== 'request') return
+  assert.deepEqual([m.created, m.orderNo, num(m.request.amount), m.request.fund_id], [true, 'ORD-1780000000001', 250000, 'PF-BANK'])
+  // Same order again: the live QR is reused, not a second one
+  const again = await byContent('ord-1780000000001 thanh toan', {})
+  assert.ok(again.kind === 'request' && !again.created && again.request.id === m.request.id)
+
+  const before = await fundBalance()
+  assert.equal((await settle(m.request.code, 100000, 'R-ORD-1')).kind, 'posted')
+  assert.equal((await settle(m.request.code, 150000, 'R-ORD-2')).kind, 'posted')
+  const o = await order('ORD-1780000000001')
+  assert.deepEqual([num(o.paid_amount), num(o.debt_amount), o.status], [250000, 0, 'completed'])
+  assert.equal(await fundBalance(), before + 250000)
+  assert.equal((await byContent('ORD-1780000000001', {})).kind, 'order_paid', 'a paid order opens no new QR')
+
+  // QR-… orders (online ordering) match too; "SEVQR"/"VIETQR" prefixes never do
+  await seedOrder('QR-707349223', { total: 40000, paid: 0 })
+  const qr = await byContent('SEVQR VIETQR QR707349223 chuyen', {})
+  assert.ok(qr.kind === 'request' && qr.orderNo === 'QR-707349223')
+  assert.deepEqual(extractOrderRefs('SEVQR chuyen tien 0912345678'), [])
+
+  // Real POS numbers keep several dashes and no order_no: ORD-E007393D-10223, paid as ORDE007393D10223 glued to a word
+  await q(`INSERT INTO orders (id, order_no, tenant_id, branch_id, status, total_amount, paid_amount, debt_amount, customer_id, customer_name, created_at)
+           VALUES ('ORD-E007393D-10223', NULL, $1, $2, 'completed', '68000', '0', '68000', 'C-DEFAULT-RETAIL', 'Khách lẻ', '2026-12-01 10:00:00')`, [TENANT, BRANCH])
+  const pos = await byContent('MBVCB.1.ORDE007393D10223CHUYENKHOAN.CT tu 0123', {})
+  assert.ok(pos.kind === 'request' && pos.orderNo === 'ORD-E007393D-10223' && num(pos.request.amount) === 68000)
+  assert.equal(pos.kind === 'request' && pos.request.order_no, 'ORD-E007393D-10223', 'the QR is paid with the number as the shop knows it')
+
+  // Another branch's order is invisible; two orders in one content need a person
+  assert.equal((await connector.withTransaction((tx) => findOrderRequestByRefsTx(tx, 'other-branch', ['ORD1780000000001'], {}))).kind, 'none')
+  await seedOrder('ORD-1780000000002', { total: 10000, paid: 0 })
+  await seedOrder('ORD-1780000000003', { total: 10000, paid: 0 })
+  assert.equal((await byContent('ORD-1780000000002 ORD-1780000000003', {})).kind, 'ambiguous')
+})
+
+test('an invoice QR lives 30 days; re-printing extends a live POS QR instead of opening another', { skip }, async () => {
+  await seedOrder('PO-TTL', { total: 50000, paid: 0 })
+  const pos = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'PO-TTL' })
+  const hours = (d: string | Date) => (new Date(d).getTime() - Date.now()) / 3600e3
+  assert.ok(hours(pos.request.expires_at) < 25 + 7, 'POS QR: about a day')
+  const printed = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'PO-TTL', ttlHours: INVOICE_TTL_HOURS })
+  assert.equal(printed.request.id, pos.request.id)
+  assert.ok(hours(printed.request.expires_at) > 24 * 29, 'invoice QR: about a month')
+})
+
+test('a customer with many unpaid orders pays one invoice by its number: only that order is cleared, booked as debt collection', { skip }, async () => {
+  await seedCustomer('KH-MANY', 300000)
+  await seedOrder('ORD-MANY-0001', { total: 100000, paid: 0, debt: 100000, customer: 'KH-MANY', status: 'completed', created: '2026-11-01 09:00:00' })
+  await seedOrder('ORD-MANY-0002', { total: 120000, paid: 0, debt: 120000, customer: 'KH-MANY', status: 'completed', created: '2026-11-05 09:00:00' })
+  await seedOrder('ORD-MANY-0003', { total: 80000, paid: 0, debt: 80000, customer: 'KH-MANY', status: 'completed', created: '2026-11-09 09:00:00' })
+
+  // The invoice of the newest order is paid: FIFO must not move the money to the oldest one
+  const m = await connector.withTransaction((tx) => findOrderRequestByRefsTx(tx, BRANCH, extractOrderRefs('ORDMANY0003 chuyen khoan'), {}))
+  assert.ok(m.kind === 'request')
+  if (m.kind !== 'request') return
+  const r = await settle(m.request.code, 80000, 'R-MANY-1')
+  assert.equal(r.kind, 'posted')
+  const [o1, o2, o3] = [await order('ORD-MANY-0001'), await order('ORD-MANY-0002'), await order('ORD-MANY-0003')]
+  assert.deepEqual([num(o1.debt_amount), num(o2.debt_amount), num(o3.debt_amount)], [100000, 120000, 0])
+  assert.equal(o3.payment_method, 'bank_transfer', 'cleared debt order shows how it was paid')
+  const c = await customer('KH-MANY')
+  assert.deepEqual([c.debt, c.statsDebt], [220000, 220000])
+  const [cb] = await q(`SELECT category, reference_id, note FROM cashbook WHERE tenant_id = $1 AND id LIKE 'CB-%' AND note LIKE '%ORD-MANY-0003%' AND type = 'receipt'`, [TENANT])
+  assert.deepEqual([cb.category, cb.reference_id], ['debt_collection', 'KH-MANY'])
+  assert.match(cb.note, /^Gạch nợ đơn ORD-MANY-0003 \(80\.000đ\) của khách hàng/)
+
+  // Undo puts the order, its payment method and the customer debt back
+  if (r.kind !== 'posted') return
+  await connector.withTransaction((tx) => reversePaymentReceiptTx(tx, { shopId: BRANCH, receiptId: 'R-MANY-1', by: 'u' }))
+  const back = await order('ORD-MANY-0003')
+  assert.deepEqual([num(back.debt_amount), back.payment_method], [80000, 'debt'])
+  assert.equal((await customer('KH-MANY')).debt, 300000)
 })

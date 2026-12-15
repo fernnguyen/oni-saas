@@ -111,7 +111,7 @@ test('a notification with a live ONI code is suggested, never posted', { skip },
 test('replays are idempotent; a reused event_id with other text is a conflict', { skip }, async () => {
   await freshSlate()
   const d = await pairDevice()
-  const msg = 'TK: xxxx1234 PS:+20,000VND SD: 1,000,000VND ND: tra tien'
+  const msg = 'TK: xxxx1234 PS:+20,000VND SD: 1,000,000VND ND: ORD-SAI-0013 tra tien'
   assert.equal((await send(d.deviceKey, msg, 'evt-replay-0001')).status, 'received')
   assert.equal((await send(d.deviceKey, msg, 'evt-replay-0001')).status, 'duplicate')
   const conflict = await send(d.deviceKey, msg.replace('20,000', '90,000'), 'evt-replay-0001')
@@ -122,7 +122,7 @@ test('the same transfer from a second phone is flagged as a possible duplicate',
   await freshSlate()
   const a = await pairDevice('A')
   const b = await pairDevice('B')
-  const msg = 'TK: xxxx1234 PS:+33,000VND SD: 5,000,000VND ND: ca phe'
+  const msg = 'TK: xxxx1234 PS:+33,000VND SD: 5,000,000VND ND: ORD-SAI-0014 ca phe'
   await send(a.deviceKey, msg)
   const out = await send(b.deviceKey, msg)
   assert.equal(out.status === 'received' && out.match_status, 'possible_duplicate')
@@ -137,9 +137,33 @@ test('wrong account, outgoing money and OTPs are not stored', { skip }, async ()
   assert.equal((await send(d.deviceKey, 'Ma OTP cua quy khach la 123456, khong chia se')).status, 'ignored')
   const afterN = (await q(`SELECT count(*)::int AS n FROM bank_signals WHERE device_id = $1`, [d.deviceId]))[0].n
   assert.equal(afterN, before)
-  // unreadable text is kept for review
-  const out = await send(d.deviceKey, 'Chuc mung sinh nhat')
+  // No amount at all (greetings, reminders) and money unrelated to any QR are noise: dropped, not stored
+  assert.equal((await send(d.deviceKey, 'Chuc mung sinh nhat')).status, 'ignored')
+  assert.equal((await send(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+77,000VND SD: 1,000VND ND: tien nha')).status, 'ignored')
+  assert.equal((await q(`SELECT count(*)::int AS n FROM bank_signals WHERE device_id = $1`, [d.deviceId]))[0].n, before)
+  // Money-like text the parser cannot read is kept for review
+  const out = await send(d.deviceKey, 'TPBank: TK xxxx1234 PS: +?? VND, phi 1,100 ND: rac')
   assert.equal(out.status === 'received' && out.match_status, 'unmatched')
+})
+
+test('no code: kept only when the amount is what exactly one open QR waits for, and never auto-posted', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-AM-1', 64000)
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-AM-1', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const one = await sendAuto(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+64,000VND SD: 1,000VND ND: chuyen tien')
+  assert.equal((one as any).match_status, 'suggested', 'auto mode does not post an amount-only match')
+  assert.match((one as any).match_reason, /Không có mã.*ORD-AM-1.*cần xác nhận/)
+  assert.equal(await orderPaid('ORD-AM-1'), 0)
+  const [sig] = await q(`SELECT payment_request_id FROM bank_signals WHERE id = $1`, [(one as any).signal_id])
+  assert.equal(sig.payment_request_id, request.id)
+
+  // Two open QRs waiting for the same amount: no guess, nothing stored
+  await seedOrder('ORD-AM-2', 52000)
+  await seedOrder('ORD-AM-3', 52000)
+  await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-AM-2', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-AM-3', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  assert.equal((await send(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+52,000VND SD: 1,000VND ND: chuyen tien')).status, 'ignored')
 })
 
 test('unknown, revoked and suspended keys get the same 401', { skip }, async () => {
@@ -272,12 +296,12 @@ test('an unmatched report is assigned by hand; reject closes a report without po
   const d = await pairDevice()
   await seedOrder('ORD-P3-6', 45000)
   const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-6', fundId: 'PF-BND-BANK', createdBy: 'u' })
-  const sid = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+45,000VND SD: 2,000,000VND ND: chuyen khoan tien hang')
+  const sid = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+45,000VND SD: 2,000,000VND ND: ORD-SAI-0245 tien hang')
   await assert.rejects(confirmAs(sid), /Chọn yêu cầu thanh toán/)
   assert.equal((await confirmAs(sid, { requestId: request.id })).status, 'posted')
   assert.equal(await orderPaid('ORD-P3-6'), 45000)
 
-  const other = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+11,000VND SD: 2,011,000VND ND: tien ca phe')
+  const other = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+11,000VND SD: 2,011,000VND ND: ORD-SAI-0246 ca phe')
   const before = await fundBalance()
   await rejectSignal(connector, { shopId: BRANCH, signalId: other, by: 'owner-1', reason: 'Không phải tiền hàng' })
   await assert.rejects(rejectSignal(connector, { shopId: BRANCH, signalId: other, by: 'owner-1' }), /đã được xử lý/)
@@ -323,7 +347,7 @@ test('a debt QR needs debt rights to confirm; a cancelled QR posts nothing', { s
 test('the balance is never stored: masked text, no balance column, hashes not derivable from the original', { skip }, async () => {
   await freshSlate()
   const d = await pairDevice()
-  const text = 'TPBank: 15/12/26;19:31 TK: xxxx1234 PS:+25,000VND SD: 7,654,321VND ND: tien hang'
+  const text = 'TPBank: 15/12/26;19:31 TK: xxxx1234 PS:+25,000VND SD: 7,654,321VND ND: ORD-SAI-0260 tien hang'
   const plain = createHash('sha256').update(text).digest('hex') // what the Shortcut sends as event_id
   const out = await send(d.deviceKey, text, plain)
   assert.equal(out.status, 'received')
@@ -367,7 +391,30 @@ test('auto mode posts a matched notice at once; over the limit or without a code
   assert.equal(await orderPaid('ORD-AU-2'), 0)
 
   const plain = await sendAuto(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+5,000VND SD: 1,000VND ND: khong co ma')
-  assert.equal((plain as any).match_status, 'unmatched')
+  assert.equal(plain.status, 'ignored', 'no code and no open QR for this amount: unrelated money')
+})
+
+test('an order-number transfer (invoice QR) is matched like an ONI code: auto-posted, paid orders and unknown numbers wait', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-1780477646599', 90000)
+  const before = await fundBalance()
+  // The bank dropped the dash; no QR was ever opened for this order (printed invoice)
+  const out = await sendAuto(d.deviceKey, notice('90,000', 'ORD1780477646599'))
+  assert.equal((out as any).match_status, 'confirmed')
+  assert.equal(await orderPaid('ORD-1780477646599'), 90000)
+  assert.equal(await fundBalance(), before + 90000)
+  const [req] = await q(`SELECT fund_id, status FROM payment_requests WHERE tenant_id = $1 AND order_id = 'ORD-1780477646599'`, [TENANT])
+  assert.deepEqual([req.fund_id, req.status], ['PF-BND-BANK', 'paid'], 'opened on the fund the phone is bound to')
+
+  // Paid again by mistake: not posted, a person decides
+  const twice = await sendAuto(d.deviceKey, notice('90,000', 'ORD-1780477646599', 'FT999'))
+  assert.equal((twice as any).match_status, 'unmatched')
+  assert.match((twice as any).match_reason, /đã thanh toán đủ/)
+
+  const unknown = await sendAuto(d.deviceKey, notice('5,000', 'ORD-1780000009999'))
+  assert.equal((unknown as any).match_status, 'unmatched')
+  assert.match((unknown as any).match_reason, /không tìm thấy đơn/)
 })
 
 test('undo an order posting: order, fund, payments, request back; balancing cash-book entry; re-assign works', { skip }, async () => {
@@ -378,7 +425,7 @@ test('undo an order posting: order, fund, payments, request back; balancing cash
   const wrong = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-RV-1', fundId: 'PF-BND-BANK', createdBy: 'u' })
   const right = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-RV-2', fundId: 'PF-BND-BANK', createdBy: 'u' })
   const fund0 = await fundBalance()
-  const sid = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+40,000VND SD: 1,000,000VND ND: chuyen khoan')
+  const sid = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+40,000VND SD: 1,000,000VND ND: ORD-SAI-0290 chuyen khoan')
   assert.equal((await confirmAs(sid, { requestId: wrong.request.id })).status, 'posted')
   assert.equal((await orderRow('ORD-RV-1')).status, 'completed')
   const cbBefore = await q(`SELECT id, type, amount FROM cashbook WHERE tenant_id = $1 AND reference_id = 'ORD-RV-1'`, [TENANT])
@@ -459,9 +506,9 @@ test('flooding past the per-minute limit suspends the device; it then gets the p
   await freshSlate()
   const d = await pairDevice()
   for (let i = 0; i < RATE_LIMIT_PER_MINUTE; i++) {
-    await send(d.deviceKey, `TPBank: TK: xxxx1234 PS:+${1000 + i},000VND SD: 1,000VND ND: flood ${i}`)
+    await send(d.deviceKey, `TPBank: TK: xxxx1234 PS:+${1000 + i},000VND SD: 1,000VND ND: ORD-SAI-${1000 + i} flood`)
   }
-  const over = await send(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+9,000VND SD: 1,000VND ND: one more')
+  const over = await send(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+9,000VND SD: 1,000VND ND: ORD-SAI-0321 one more')
   assert.equal(over.http, 429)
   assert.match(String((over as any).suspended), /quá/)
   assert.ok((await deviceRow(d.deviceId)).suspended_at)
@@ -472,14 +519,14 @@ test('flooding past the per-minute limit suspends the device; it then gets the p
   assert.equal((await deviceRow(d.deviceId)).suspended_at, null)
   await assert.rejects(resumeDevice(connector, BRANCH, d.deviceId), /không bị tạm khoá/)
   await q(`DELETE FROM bank_signals WHERE device_id = $1`, [d.deviceId]) // let the next minute in
-  assert.equal((await send(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+9,000VND SD: 1,000VND ND: back')).http, 202)
+  assert.equal((await send(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+9,000VND SD: 1,000VND ND: ORD-SAI-0322 back')).http, 202)
 })
 
 test('a stream of unreadable notices suspends the device; route-level counters use suspendDevice once', { skip }, async () => {
   await freshSlate()
   const d = await pairDevice()
   let last: any
-  for (let i = 0; i < SUSPEND_AFTER_UNREADABLE; i++) last = await send(d.deviceKey, `TPBank thong bao: TK xxxx1234 PS: + VND ND: rac ${i}`)
+  for (let i = 0; i < SUSPEND_AFTER_UNREADABLE; i++) last = await send(d.deviceKey, `TPBank: TK xxxx1234 PS: +?? VND, phi 1,100 ND: rac ${i}`)
   assert.equal(last.status, 'received')
   assert.match(String(last.suspended), /không đọc được/)
   assert.ok((await deviceRow(d.deviceId)).suspended_at)
@@ -500,10 +547,10 @@ test('day reconciliation counts what the phones reported and what became of it',
   const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-RC-1', fundId: 'PF-BND-BANK', createdBy: 'u' })
   const auto = await ingestNotification(connector, { shopId: BRANCH, deviceKey: d.deviceKey, body: { event_id: `evt-${++seq}-rc`, app: 'TPBank', message: notice('25,000', request.code) }, settings: { enabled: true, auto_post: true, auto_max_amount: 100000 } })
   assert.equal((auto as any).match_status, 'confirmed')
-  const pend = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+7,000VND SD: 1,000VND ND: chua ro')
-  const rej = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+3,000VND SD: 1,000VND ND: bo qua')
+  const pend = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+7,000VND SD: 1,000VND ND: ORD-SAI-0341 chua ro')
+  const rej = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+3,000VND SD: 1,000VND ND: ORD-SAI-0342 bo qua')
   await rejectSignal(connector, { shopId: BRANCH, signalId: rej, by: 'owner-1' })
-  await send(d.deviceKey, 'TPBank thong bao: TK xxxx1234 PS: + VND ND: rac')
+  await send(d.deviceKey, 'TPBank: TK xxxx1234 PS: +?? VND, phi 1,100 ND: rac')
 
   const r = await getReconciliation(connector, BRANCH, tenantDay)
   assert.deepEqual([r.received.count, r.received.amount], [4, 35000])
