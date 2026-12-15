@@ -8,7 +8,7 @@ import {
 } from './lib/authCookieScope';
 
 // Paths that are public on the MAIN domain (no auth required)
-const MAIN_DOMAIN_PUBLIC = ['/auth', '/api', '/_next', '/favicon', '/register', '/onboarding', '/admin-login', '/qr-order', '/solutions', '/icons', '/logos', '/fonts', '/.well-known', '/support', '/privacy', '/chinh-sach'];
+const MAIN_DOMAIN_PUBLIC = ['/auth', '/api', '/_next', '/favicon', '/register', '/onboarding', '/admin-login', '/qr-order', '/pay', '/solutions', '/icons', '/logos', '/fonts', '/.well-known', '/support', '/privacy', '/chinh-sach'];
 
 // Paths on subdomain that bypass AAL check (auth flows themselves)
 const SUBDOMAIN_AUTH_BYPASS = ['/auth/', '/api/', '/_next/'];
@@ -75,6 +75,7 @@ export async function proxy(req: NextRequest) {
       pathname.startsWith('/api/') ||
       pathname.startsWith('/_next/') ||
       pathname.startsWith('/qr-order/') ||
+      pathname.startsWith('/pay/') ||
       pathname.startsWith('/icons/') ||
       pathname.startsWith('/logos/') ||
       pathname.startsWith('/fonts/') ||

@@ -7,6 +7,7 @@ import { EmptyState } from '@/app/components/ui/EmptyState'
 import { SearchBar } from '@/app/components/ui/SearchBar'
 import { CopyableId } from '@/app/components/ui/CopyableId'
 import { DebtCollectionSlideOver } from '@/app/components/ui/DebtCollectionSlideOver'
+import { DebtQrSlideOver } from '@/app/components/ui/DebtQrSlideOver'
 import { RefreshCw } from 'lucide-react'
 
 
@@ -35,6 +36,7 @@ export function DebtClient({ shopId }: Props) {
   const [slideOpen, setSlideOpen] = useState(false)
   const [tab, setTab] = useState<'customer' | 'supplier'>(supplierQuery ? 'supplier' : 'customer')
   const [selectedEntity, setSelectedEntity] = useState<Record<string, string> | null>(null)
+  const [qrCustomer, setQrCustomer] = useState<Record<string, string> | null>(null)
   const [search, setSearch] = useState('')
 
   const { data, isLoading, isFetching } = useQuery({
@@ -153,6 +155,18 @@ export function DebtClient({ shopId }: Props) {
       label: '',
       render: (row) => (
         <div className="flex items-center gap-2 justify-end" onClick={(e) => e.stopPropagation()}>
+          {tab === 'customer' && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                setQrCustomer(row)
+              }}
+              className="rounded-xl border border-primary/30 bg-white px-3 py-2 text-xs font-bold text-primary hover:bg-primary/5 transition-all cursor-pointer active:scale-95"
+              title="Tạo mã QR để khách chuyển khoản trả nợ"
+            >
+              QR thu nợ
+            </button>
+          )}
           <button
             onClick={(e) => {
               e.stopPropagation()
@@ -248,6 +262,15 @@ export function DebtClient({ shopId }: Props) {
         emptyState={<EmptyState title="Không có công nợ" description={tab === 'supplier' ? "Tất cả nhà cung cấp đã được thanh toán." : "Tất cả khách hàng đã thanh toán đầy đủ."} />}
         rowKey={(row) => tab === 'supplier' ? row.id : row.customer_id}
         onRowClick={openCollect}
+      />
+
+      <DebtQrSlideOver
+        open={!!qrCustomer}
+        onClose={() => setQrCustomer(null)}
+        shopId={shopId}
+        customer={qrCustomer}
+        funds={funds}
+        onPaid={() => queryClient.invalidateQueries({ queryKey: ['debt', shopId] })}
       />
 
       {/* Collect / Pay Debt SlideOver */}

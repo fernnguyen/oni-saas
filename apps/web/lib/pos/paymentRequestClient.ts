@@ -1,0 +1,62 @@
+// Client helpers for payment requests (QR thu tiền đơn / thu nợ). Server side:
+// apps/web/lib/server/paymentRequests/service.ts
+
+export interface PaymentRequestDTO {
+  id: string
+  kind: 'order' | 'debt'
+  code: string
+  order_id: string | null
+  order_no: string | null
+  customer_id: string | null
+  customer_name: string | null
+  amount: string
+  paid_amount: string
+  fund_id: string | null
+  status: 'pending' | 'partially_paid' | 'paid' | 'cancelled'
+  share_token: string
+  expires_at: string
+}
+
+export interface FundDTO {
+  id: string
+  name: string
+  bank_name: string
+  account_number: string
+  account_name: string
+  qr_template: string
+}
+
+export async function createPaymentRequest(
+  shopId: string,
+  body: { kind: 'order' | 'debt'; order_id?: string; customer_id?: string; amount?: number; fund_id?: string },
+): Promise<{ request: PaymentRequestDTO; fund: FundDTO | null; reused: boolean }> {
+  const res = await fetch(`/api/shops/${shopId}/payment-requests`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw Object.assign(new Error(data?.error || 'Không tạo được QR thanh toán'), { code: data?.code, status: res.status })
+  return data
+}
+
+export async function fetchPaymentRequest(shopId: string, id: string) {
+  const res = await fetch(`/api/shops/${shopId}/payment-requests/${id}`)
+  if (!res.ok) return null
+  return res.json() as Promise<{ request: PaymentRequestDTO; receipts: Array<{ amount: string; created_at: string }>; fund: FundDTO | null }>
+}
+
+export async function cancelPaymentRequest(shopId: string, id: string) {
+  const res = await fetch(`/api/shops/${shopId}/payment-requests/${id}/cancel`, { method: 'POST' })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || 'Không huỷ được yêu cầu')
+  return data
+}
+
+/** Customer-facing link, served on the current host (tenant subdomain or main domain). */
+export function paymentShareUrl(shopId: string, shareToken: string) {
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  return `${origin}/pay/${shopId}/${shareToken}`
+}
+
+export const toVnd = (v: number | string) => `${Number(v || 0).toLocaleString('vi-VN')}đ`

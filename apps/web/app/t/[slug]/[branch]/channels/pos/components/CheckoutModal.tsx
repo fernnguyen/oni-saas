@@ -17,6 +17,7 @@ import { CustomerSearch } from './CustomerSearch'
 import { useQuery } from '@tanstack/react-query'
 import { calculateHourlyBilling, isTimeChargeProduct, isSystemTimeChargeProduct } from '@oni/core'
 import { VietQRPreview } from '@/app/components/ui/VietQRPreview'
+import { cancelPaymentRequest as cancelPaymentRequestApi, createPaymentRequest as createPaymentRequestApi, fetchPaymentRequest, paymentShareUrl, type PaymentRequestDTO } from '@/lib/pos/paymentRequestClient'
 import { useConfirm } from '@/app/components/ui/ConfirmProvider'
 import { BANKS } from '@/lib/constants/banks'
 import { Printer } from 'lucide-react'
@@ -296,6 +297,12 @@ export function CheckoutModal({
   const [pollingActive, setPollingActive] = useState(false)
   const [waitingOrderId, setWaitingOrderId] = useState<string | null>(null)
   const [waitingOrderNo, setWaitingOrderNo] = useState<string>('')
+  // Payment request (QR mã ONI…) for the order being paid by transfer; null = legacy order-number QR
+  const [qrRequest, setQrRequest] = useState<PaymentRequestDTO | null>(null)
+  const [qrReceived, setQrReceived] = useState(0)
+  const qrRequestRef = useRef<PaymentRequestDTO | null>(null)
+  qrRequestRef.current = qrRequest
+  const transferContent = qrRequest?.code || waitingOrderNo
 
   const createdLocalOrderRef = useRef<any>(null)
   const createdLocalItemsRef = useRef<any>(null)
@@ -1279,6 +1286,11 @@ export function CheckoutModal({
             return
           }
         }
+        const pr = qrRequestRef.current
+        if (pr && isSubscribed) {
+          const detail = await fetchPaymentRequest(shopId, pr.id)
+          if (detail && isSubscribed) setQrReceived(Number(detail.request.paid_amount) || 0)
+        }
       } catch (err) {
         console.error('Failed to poll order status:', err)
       }
@@ -1298,6 +1310,11 @@ export function CheckoutModal({
 
   async function handleConfirmManual() {
     setSaving(true)
+    if (qrRequest) {
+      // The cashier took the money by hand: close the QR so a later bank notice cannot post it twice
+      await cancelPaymentRequestApi(shopId, qrRequest.id).catch((err) => console.error('Close payment request failed:', err))
+      setQrRequest(null)
+    }
     const bankPayment = {
       local_id: crypto.randomUUID(),
       order_local_id: waitingOrderId!,
@@ -1516,6 +1533,11 @@ export function CheckoutModal({
     if (!isOk) return
 
     setSaving(true)
+    if (qrRequest) {
+      // A late transfer on a cancelled QR is then flagged for manual handling instead of posted
+      await cancelPaymentRequestApi(shopId, qrRequest.id).catch((err) => console.error('Cancel payment request failed:', err))
+      setQrRequest(null)
+    }
     if (isOnline && createdLocalOrderRef.current?.server_id) {
       try {
         await fetch(`/api/shops/${shopId}/orders/${createdLocalOrderRef.current.server_id}`, {
@@ -2102,6 +2124,15 @@ export function CheckoutModal({
         createdLocalPaymentsRef.current = localPayments
         setWaitingOrderId(local_id)
         setWaitingOrderNo(serverOrderNo || local_id.slice(0, 8).toUpperCase())
+        setQrRequest(null)
+        setQrReceived(0)
+        if (isSuccessDirect && serverId) {
+          // Unguessable ONI… transfer code; one QR may be paid in several transfers. Falls back to
+          // the order number when the shop's connector does not support payment requests.
+          createPaymentRequestApi(shopId, { kind: 'order', order_id: serverId, amount: bankTransferAmt, fund_id: qrFund?.id })
+            .then((r) => setQrRequest(r.request))
+            .catch((err) => console.warn('Payment request unavailable, using order number:', err?.message))
+        }
         setShowQrGate(true)
         setPollingActive(true)
         setSaving(false)
@@ -2509,7 +2540,7 @@ export function CheckoutModal({
                   accountNumber={activeBankAccountNumber}
                   accountName={activeBankAccountName}
                   amount={bankTransferAmt}
-                  addInfo={waitingOrderNo}
+                  addInfo={transferContent}
                   template={activeTemplate}
                   hideFooter={true}
                   className="relative z-10 w-full border border-slate-100 shadow-none"
@@ -2550,10 +2581,10 @@ export function CheckoutModal({
                       <div className="flex justify-between items-center text-[10px] border-t border-slate-100/50 pt-1">
                         <span className="text-slate-400 font-medium">Nội dung</span>
                         <div className="flex items-center gap-1">
-                          <span className="font-mono font-bold text-slate-800">{waitingOrderNo}</span>
+                          <span className="font-mono font-bold text-slate-800">{transferContent}</span>
                           <button
                             onClick={() => {
-                              navigator.clipboard.writeText(waitingOrderNo)
+                              navigator.clipboard.writeText(transferContent)
                               toast.success('Đã sao chép nội dung chuyển khoản')
                             }}
                             className="text-slate-400 hover:text-primary p-0.5 rounded transition-all active:scale-90 cursor-pointer"
@@ -2587,6 +2618,26 @@ export function CheckoutModal({
                   </div>
                 ) : null}
               </div>
+
+              {qrRequest && (
+                <div className="w-full flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(paymentShareUrl(shopId, qrRequest.share_token))
+                      toast.success('Đã sao chép link thanh toán, gửi cho khách qua Zalo/SMS')
+                    }}
+                    className="w-full rounded-xl border border-primary/30 bg-white py-2 text-xs font-semibold text-primary hover:bg-primary/5 cursor-pointer"
+                  >
+                    Sao chép link thanh toán gửi khách
+                  </button>
+                  {qrReceived > 0 && qrReceived < Number(qrRequest.amount) && (
+                    <p className="rounded-lg bg-amber-50 border border-amber-100 px-3 py-1.5 text-[11px] font-medium text-amber-800">
+                      Đã nhận {fmtVND(qrReceived)} / {fmtVND(Number(qrRequest.amount))}. Khách có thể chuyển tiếp phần còn lại bằng cùng mã.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Status Listening Indicator */}
               <div className="w-full rounded-xl border border-blue-100 bg-blue-50/60 p-3 flex items-start gap-2.5 shadow-2xs">

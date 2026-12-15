@@ -1,4 +1,4 @@
-import { pgTable, varchar, text, timestamp, jsonb, index, uniqueIndex, primaryKey, integer, boolean, bigserial } from 'drizzle-orm/pg-core';
+import { pgTable, varchar, text, timestamp, jsonb, index, uniqueIndex, primaryKey, integer, boolean, bigserial, numeric } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 // Base columns for all tables
@@ -1002,6 +1002,53 @@ export const kitchen_ticket_items = pgTable('kitchen_ticket_items', {
   opIdx: uniqueIndex('uq_kitchen_ticket_items_op').on(table.tenant_id, table.op_id),
   ticketIdx: index('idx_kitchen_ticket_items_ticket').on(table.tenant_id, table.ticket_id),
   orderItemIdx: index('idx_kitchen_ticket_items_order_item').on(table.tenant_id, table.order_item_id),
+}));
+
+// Payment requests (QR thu tiền đơn / thu nợ khách). One QR = one request with a random,
+// unguessable transfer code (ONI + 7 chars). A request accepts several transfers until it is
+// fully paid; every transfer is claimed once in payment_request_receipts (idempotency key).
+export const payment_requests = pgTable('payment_requests', {
+  ...getBaseColumns(),
+  id: varchar('id', { length: 64 }).primaryKey(),
+  branch_id: varchar('branch_id', { length: 255 }).notNull(),
+  kind: varchar('kind', { length: 10 }).notNull(),                       // 'order' | 'debt'
+  code: varchar('code', { length: 16 }).notNull(),                       // transfer content
+  order_id: varchar('order_id', { length: 255 }),
+  order_no: varchar('order_no', { length: 255 }),
+  customer_id: varchar('customer_id', { length: 255 }),
+  customer_name: varchar('customer_name', { length: 255 }),
+  amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
+  paid_amount: numeric('paid_amount', { precision: 18, scale: 2 }).notNull().default('0'),
+  fund_id: varchar('fund_id', { length: 255 }),
+  status: varchar('status', { length: 20 }).notNull().default('pending'), // pending|partially_paid|paid|expired|cancelled
+  share_token: varchar('share_token', { length: 64 }).notNull(),
+  expires_at: timestamp('expires_at').notNull(),
+  paid_at: timestamp('paid_at'),
+  created_by: varchar('created_by', { length: 255 }),
+  note: text('note'),
+}, (table) => ({
+  codeIdx: uniqueIndex('uq_payment_requests_code').on(table.tenant_id, table.code),
+  tokenIdx: uniqueIndex('uq_payment_requests_share_token').on(table.share_token),
+  orderIdx: index('idx_payment_requests_order').on(table.tenant_id, table.branch_id, table.order_id),
+  customerIdx: index('idx_payment_requests_customer').on(table.tenant_id, table.branch_id, table.customer_id),
+}));
+
+export const payment_request_receipts = pgTable('payment_request_receipts', {
+  tenant_id: varchar('tenant_id', { length: 255 }).notNull(),
+  id: varchar('id', { length: 64 }).notNull(),                           // derived from the bank transfer
+  branch_id: varchar('branch_id', { length: 255 }).notNull(),
+  request_id: varchar('request_id', { length: 64 }).notNull(),
+  amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),      // money received
+  applied: numeric('applied', { precision: 18, scale: 2 }).notNull(),    // to the order / debt
+  excess: numeric('excess', { precision: 18, scale: 2 }).notNull().default('0'),
+  excess_to: varchar('excess_to', { length: 20 }),                        // 'prepaid' | 'unassigned'
+  source: varchar('source', { length: 20 }).notNull(),                    // 'sepay' | 'iphone' | 'manual'
+  reference: varchar('reference', { length: 255 }),
+  gateway: varchar('gateway', { length: 100 }),
+  created_at: timestamp('created_at').defaultNow(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.tenant_id, table.id] }),
+  requestIdx: index('idx_payment_request_receipts_request').on(table.tenant_id, table.request_id),
 }));
 
 export * from './hrm/schema';
