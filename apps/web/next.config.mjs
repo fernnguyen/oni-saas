@@ -59,6 +59,14 @@ const nextConfig = {
           { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
         ],
       },
+      {
+        // iOS names an imported Shortcut after the downloaded file: send the Vietnamese name
+        source: '/shortcuts/oni-gui-thong-bao-chuyen-khoan.shortcut',
+        headers: [
+          { key: 'Content-Type', value: 'application/octet-stream' },
+          { key: 'Content-Disposition', value: `attachment; filename="ONI - Gui thong bao chuyen khoan.shortcut"; filename*=UTF-8''ONI%20%E2%80%93%20G%E1%BB%ADi%20th%C3%B4ng%20b%C3%A1o%20chuy%E1%BB%83n%20kho%E1%BA%A3n.shortcut` },
+        ],
+      },
     ];
   },
 };

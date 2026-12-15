@@ -16,7 +16,7 @@ const invalidResponse = () =>
 /** Opened with the phone camera instead of the ONI Shortcut: explain, never pair on GET. */
 export async function GET() {
   return NextResponse.json(
-    { error: 'Mở mã QR này bằng Phím tắt "ONI – Kết nối iPhone" trên iPhone, không mở bằng Camera.' },
+    { error: 'Mở mã QR này bằng phím tắt "ONI – Gửi thông báo chuyển khoản" (bấm ▶), không mở bằng Camera.' },
     { status: 405, headers: { ...NO_STORE, Allow: 'POST' } },
   )
 }

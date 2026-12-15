@@ -164,7 +164,7 @@ test('device limit per branch counts only active devices', { skip }, async () =>
 
 test('ingest body validation', () => {
   assert.equal(validateIngestBody({ event_id: 'short', message: 'x' }).ok, false)
-  assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: '' }).ok, false)
+  assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: 42 }).ok, false)
   assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: 'x'.repeat(2001) }).ok, false)
   assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: 'ok' }).ok, true)
 })
@@ -535,4 +535,26 @@ test('a branch on SePay refuses iPhone notices without storing them (the key sta
     body: { event_id: `evt-${++seq}-off2`, app: 'TPBank', message: 'TPBank: TK: xxxx1234 PS:+5,000VND' },
   })
   assert.equal(wrongKey.http, 401, 'a wrong key learns nothing about the mode')
+})
+
+test('a connection test from the Shortcut answers without storing a notice; wrong key and SePay mode still refuse', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  const count = async () => (await q(`SELECT count(*)::int n FROM bank_signals WHERE device_id = $1`, [d.deviceId]))[0].n
+  // Run by hand, the Shortcut sends an empty message: that is the test too
+  const empty = validateIngestBody({ event_id: 'e3b0c44298fc1c149afbf4c8996fb924', message: '  ' })
+  assert.ok(empty.ok && empty.value.message === 'ONI-KIEM-TRA-KET-NOI')
+  const body = { event_id: 'oni-test-connection', message: 'ONI-KIEM-TRA-KET-NOI' }
+  const ok = await ingestNotification(connector, { shopId: BRANCH, deviceKey: d.deviceKey, body })
+  assert.equal(ok.http, 200)
+  assert.equal(ok.status, 'test')
+  assert.equal(await count(), 0, 'a test is not a notice')
+  assert.ok((await q(`SELECT last_seen_at FROM bank_notify_devices WHERE id = $1`, [d.deviceId]))[0].last_seen_at, 'seen')
+  // run again: still a test (no duplicate / rate bookkeeping)
+  assert.equal((await ingestNotification(connector, { shopId: BRANCH, deviceKey: d.deviceKey, body })).status, 'test')
+  assert.equal((await ingestNotification(connector, { shopId: BRANCH, deviceKey: d.deviceKey + 'x', body })).http, 401)
+  const off = await ingestNotification(connector, {
+    shopId: BRANCH, deviceKey: d.deviceKey, body, settings: { enabled: false, auto_post: true, auto_max_amount: 100000 },
+  })
+  assert.equal(off.http, 403, 'the test tells the owner the branch is on SePay')
 })

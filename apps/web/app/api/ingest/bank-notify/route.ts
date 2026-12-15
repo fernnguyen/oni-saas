@@ -4,7 +4,7 @@ import { getSupabaseAdminClient } from '@/lib/server/supabaseAdmin'
 import { getConnectorForShop } from '@/lib/server/connectorFactory'
 import { dispatchNotification } from '@/lib/server/notifications'
 import {
-  ingestNotification, shopIdFromDeviceKey, suspendDevice, validateIngestBody, SUSPEND_AFTER_CONFLICT, SUSPEND_AFTER_MISMATCH,
+  CONNECTION_TEST_MESSAGE, ingestNotification, shopIdFromDeviceKey, suspendDevice, validateIngestBody, SUSPEND_AFTER_CONFLICT, SUSPEND_AFTER_MISMATCH,
 } from '@/lib/server/bankNotify/service'
 import {
   badKeyCounter, clientIp, conflictCounter, DEVICE_ANOMALY_WINDOW_SECONDS, ipBlocked, mismatchCounter, recordAndCount, recordBadAttempt,
@@ -15,7 +15,9 @@ import { getBankNotifySettings } from '@/lib/server/bankNotify/settings'
 
 const MAX_BODY_BYTES = 8 * 1024
 const json = (body: unknown, status: number) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
-const unauthorized = () => json({ status: 'error', error: 'Unauthorized' }, 401)
+// Shown as is by the Shortcut: same text for unknown, revoked and suspended keys (nothing to learn by probing)
+const UNAUTHORIZED_TEXT =
+  'ONI không nhận khoá của iPhone này (chưa kết nối, đã thu hồi hoặc đang tạm khoá). Kiểm tra trong ONI › Cài đặt › Đối soát tự động.'
 const tooMany = () => json({ status: 'error', error: 'Thử quá nhiều lần, đợi ít phút' }, 429)
 
 function deviceKeyFrom(req: NextRequest): string {
@@ -33,20 +35,27 @@ function deviceKeyFrom(req: NextRequest): string {
  */
 export async function POST(req: NextRequest) {
   const ipCounter = badKeyCounter(clientIp(req.headers))
+  // A connection test (the Shortcut run by hand) shows ONI's refusal on the iPhone, under alert_error
+  let isTest = false
+  const refuse = (status: number, error: string) =>
+    json({ status: 'error', error, ...(isTest ? { alert_error: error } : {}) }, status)
   // Wrong keys are counted per IP: guessing keys from one address stops after a few tries
-  const badKey = async () => { await recordBadAttempt(ipCounter); return unauthorized() }
+  const badKey = async () => {
+    await recordBadAttempt(ipCounter)
+    return refuse(401, UNAUTHORIZED_TEXT)
+  }
   try {
     if (await ipBlocked(ipCounter)) return tooMany()
-    const key = deviceKeyFrom(req)
-    const shopId = shopIdFromDeviceKey(key)
-    if (!shopId) return badKey()
-
     const raw = await req.text()
     if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) return json({ status: 'error', error: 'Body quá lớn' }, 413)
     let parsedBody: unknown
     try { parsedBody = JSON.parse(raw) } catch { return json({ status: 'error', error: 'Body phải là JSON' }, 400) }
     const body = validateIngestBody(parsedBody)
     if (!body.ok) return json({ status: 'error', error: body.error }, 400)
+    isTest = body.value.message === CONNECTION_TEST_MESSAGE
+    const key = deviceKeyFrom(req)
+    const shopId = shopIdFromDeviceKey(key)
+    if (!shopId) return badKey()
 
     const { data: shop } = await getSupabaseAdminClient()
       .from('shops').select('id, tenant_id, name, slug').eq('id', shopId).maybeSingle()
@@ -57,6 +66,13 @@ export async function POST(req: NextRequest) {
     const settings = await getBankNotifySettings(shop.id)
     const out = await ingestNotification(connector, { shopId: shop.id, deviceKey: key, body: body.value, settings })
     if (out.http === 401) return badKey()
+    if (isTest && out.status === 'error') return refuse(out.http, out.error)
+    if (out.status === 'test') {
+      return json({
+        status: 'test',
+        message: `iPhone "${out.device_name}" đã kết nối với ONI – ${shop.name}. Từ giờ, khi có chuyển khoản, ONI sẽ tự nhận thông báo.`,
+      }, 200)
+    }
 
     // Device anomalies: notices of another account, or an event id reused for different text
     let suspended = 'suspended' in out ? out.suspended : undefined

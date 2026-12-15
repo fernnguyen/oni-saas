@@ -20,6 +20,12 @@ import { accountMatches, parseBankNotice, redactBalance } from './parser'
 export const PAIRING_TTL_MINUTES = 10
 export const MAX_DEVICES_PER_BRANCH = 5
 export const RATE_LIMIT_PER_MINUTE = 60
+/**
+ * Fixed text the ONI Shortcut sends when it is run by hand (no notification as input): a connection
+ * test. It proves the key, the URL and the branch's mode, stores nothing but last_seen_at, and the
+ * Shortcut shows ONI's answer. Keep in sync with scripts/shortcuts/build_shortcuts.py.
+ */
+export const CONNECTION_TEST_MESSAGE = 'ONI-KIEM-TRA-KET-NOI'
 export const MESSAGE_RETENTION_DAYS = 90
 /** A paired phone is suspended when, within an hour, it sends this many unreadable notices */
 export const SUSPEND_AFTER_UNREADABLE = 10
@@ -170,6 +176,7 @@ export type IngestOutcome =
       suspended?: string
     }
   | { http: 202; status: 'duplicate' | 'ignored'; reason?: string }
+  | { http: 200; status: 'test'; device_name: string }
   | {
       http: 400 | 401 | 403 | 409 | 422 | 429; status: 'error'; error: string
       /** Internal (never sent back): the device behind a 409/422/429, and why it was suspended now */
@@ -181,7 +188,11 @@ export function validateIngestBody(body: any): { ok: true; value: IngestBody } |
   if (!body || typeof body !== 'object') return { ok: false, error: 'Body phải là JSON object' }
   const eventId = String(body.event_id ?? '')
   if (!/^[A-Za-z0-9._:-]{8,100}$/.test(eventId)) return { ok: false, error: 'event_id phải dài 8–100 ký tự [A-Za-z0-9._:-]' }
-  if (typeof body.message !== 'string' || !body.message.trim()) return { ok: false, error: 'Thiếu message' }
+  // The Shortcut run by hand has no notification: an empty message is its connection test
+  if (body.message === undefined || body.message === null || (typeof body.message === 'string' && !body.message.trim())) {
+    body = { ...body, message: CONNECTION_TEST_MESSAGE }
+  }
+  if (typeof body.message !== 'string') return { ok: false, error: 'Thiếu message' }
   if (body.message.length > 2000) return { ok: false, error: 'message tối đa 2000 ký tự' }
   return {
     ok: true,
@@ -220,6 +231,11 @@ export async function ingestNotification(
     // The branch switched to SePay: a genuine phone is told so (nothing is stored), the key stays valid
     if (input.settings && input.settings.enabled === false) {
       return { http: 403, status: 'error', error: 'Chi nhánh đang dùng SePay, không nhận thông báo từ iPhone' }
+    }
+
+    if (body.message.trim() === CONNECTION_TEST_MESSAGE) {
+      await tx.query(`UPDATE bank_notify_devices SET last_seen_at = $1::timestamp WHERE id = $2 AND tenant_id = $3`, [now, device.id, tenantId])
+      return { http: 200, status: 'test', device_name: device.name }
     }
 
     const [rate] = await tx.query(

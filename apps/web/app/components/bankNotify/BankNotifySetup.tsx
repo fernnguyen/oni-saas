@@ -6,8 +6,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Smartphone, ShieldCheck, ShieldOff, ShieldAlert, Plus, Download, Zap, Hand } from 'lucide-react'
+import { Smartphone, ShieldCheck, ShieldOff, ShieldAlert, Plus, Zap, Hand, Copy } from 'lucide-react'
 import { SlideOver } from '@/app/components/ui/SlideOver'
+import { ShortcutGuide } from './ShortcutGuide'
 import { EmptyState } from '@/app/components/ui/EmptyState'
 import { useConfirm } from '@/app/components/ui/ConfirmProvider'
 import {
@@ -21,9 +22,6 @@ interface Props {
   /** Where the reconciliation page lives, for the hint under the device list */
   reconcileHref?: string
 }
-
-const templatePairUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL || ''
-const templateNotifyUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL || ''
 
 export function BankNotifySetup({ shopId, isOwner, reconcileHref }: Props) {
   const queryClient = useQueryClient()
@@ -250,7 +248,7 @@ export function BankNotifySetup({ shopId, isOwner, reconcileHref }: Props) {
               <EmptyState
                 icon={<Smartphone className="h-6 w-6" />}
                 title="Chưa có thiết bị nào"
-                description="Bấm “Kết nối iPhone”, rồi quét mã QR bằng Phím tắt ONI trên iPhone nhận thông báo ngân hàng."
+                description="Bấm “Kết nối iPhone”, rồi trên iPhone mở phím tắt “ONI – Gửi thông báo chuyển khoản”, bấm ▶ và quét mã QR."
               />
             </div>
           ) : (
@@ -315,36 +313,13 @@ export function BankNotifySetup({ shopId, isOwner, reconcileHref }: Props) {
         </p>
       )}
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
-        <h3 className="mb-2 font-medium text-slate-800">Cài Phím tắt ONI trên iPhone</h3>
-        <ol className="list-decimal space-y-1 pl-5">
-          <li>
-            Tải 2 Phím tắt mẫu của ONI:{' '}
-            {templatePairUrl ? (
-              <a className="text-orange-600 underline" href={templatePairUrl} target="_blank" rel="noreferrer">
-                <Download className="mr-1 inline h-3.5 w-3.5" />ONI – Kết nối iPhone
-              </a>
-            ) : (
-              <b>ONI – Kết nối iPhone</b>
-            )}{' '}
-            và{' '}
-            {templateNotifyUrl ? (
-              <a className="text-orange-600 underline" href={templateNotifyUrl} target="_blank" rel="noreferrer">
-                <Download className="mr-1 inline h-3.5 w-3.5" />ONI – Gửi thông báo chuyển khoản
-              </a>
-            ) : (
-              <b>ONI – Gửi thông báo chuyển khoản</b>
-            )}
-            .
-          </li>
-          <li>Ở máy tính, bấm “Kết nối iPhone”. Trên iPhone, chạy “ONI – Kết nối iPhone” và quét mã QR (không quét bằng Camera).</li>
-          <li>
-            Trong ứng dụng Phím tắt › Tự động hoá, tạo “Khi tôi nhận được thông báo từ” ứng dụng ngân hàng, chọn chạy ngay, và gọi
-            “ONI – Gửi thông báo chuyển khoản”.
-          </li>
-          <li>Không dán khoá thiết bị vào nơi khác. Mất máy hoặc đổi máy: thu hồi thiết bị ở mục iPhone đã kết nối.</li>
-        </ol>
-      </section>
+      <ShortcutGuide
+        devices={devices}
+        isOwner={isOwner}
+        onPair={openPair}
+        refreshDevices={() => queryClient.invalidateQueries({ queryKey: ['bank-notify-devices', shopId] })}
+        reconcileHref={reconcileHref}
+      />
 
       <SlideOver
         open={pairOpen}
@@ -397,8 +372,23 @@ export function BankNotifySetup({ shopId, isOwner, reconcileHref }: Props) {
               dangerouslySetInnerHTML={{ __html: pairing.qr_svg }}
             />
             <p className="text-sm text-slate-700">
-              Mở <b>ONI – Kết nối iPhone</b> trên iPhone và quét mã này.
+              Trên iPhone, mở phím tắt <b>ONI – Gửi thông báo chuyển khoản</b>, bấm <b>▶</b> và quét mã này.
             </p>
+            <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+              <p className="mb-1">Đang mở trang này trên chính iPhone đó? Sao chép link, rồi bấm ▶ trong phím tắt:</p>
+              <button
+                type="button"
+                onClick={() =>
+                  navigator.clipboard.writeText(pairing.pair_url).then(
+                    () => toast.success('Đã sao chép. Mở phím tắt và bấm ▶'),
+                    () => toast.error('Không sao chép được, hãy quét mã bằng iPhone khác hoặc từ máy tính'),
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-md border border-orange-300 bg-white px-3 py-1 font-medium text-orange-700 hover:bg-orange-50"
+              >
+                <Copy className="h-3.5 w-3.5" /> Sao chép link kết nối
+              </button>
+            </div>
             <p className="text-xs text-slate-500">
               Dùng một lần · tài khoản …{pairing.fund.account_tail} · còn {Math.floor(secondsLeft / 60)}:
               {String(secondsLeft % 60).padStart(2, '0')}
