@@ -2640,7 +2640,7 @@ export function CheckoutModal({
                   {qrPhoneSignals.map((sg) => (
                     <div key={sg.id} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-left">
                       <p className="text-[11px] font-semibold text-emerald-900">
-                        📲 {sg.device_name || 'iPhone'} nhận biến động +{fmtVND(Number(sg.amount) || 0)}
+                        📲 {sg.device_name || 'iPhone'} báo giao dịch +{fmtVND(Number(sg.amount) || 0)}
                         {sg.match_status === 'possible_duplicate' ? ' (có thể trùng)' : ''}
                       </p>
                       <p className="text-[10px] text-emerald-800/80">Tin từ điện thoại chưa ghi sổ. Kiểm tra rồi xác nhận.</p>

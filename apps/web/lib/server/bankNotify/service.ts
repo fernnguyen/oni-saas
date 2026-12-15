@@ -38,7 +38,7 @@ export function shopIdFromDeviceKey(key: string): string | null {
 type TxConnector = IDataConnector & { withTransaction: NonNullable<IDataConnector['withTransaction']> }
 function requireTx(connector: IDataConnector): TxConnector {
   if (!supportsPaymentRequests(connector)) {
-    throw new PaymentRequestError(501, 'Kết nối dữ liệu hiện tại chưa hỗ trợ nhận biến động số dư từ iPhone', 'unsupported_connector')
+    throw new PaymentRequestError(501, 'Kết nối dữ liệu hiện tại chưa hỗ trợ nhận thông báo giao dịch từ iPhone', 'unsupported_connector')
   }
   return connector
 }
@@ -348,7 +348,7 @@ export async function confirmSignal(
          FROM bank_signals WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 FOR UPDATE`,
       [tenantId, input.shopId, input.signalId],
     )
-    if (!sig) throw new PaymentRequestError(404, 'Không tìm thấy biến động số dư')
+    if (!sig) throw new PaymentRequestError(404, 'Không tìm thấy thông báo giao dịch')
     if (sig.match_status === 'confirmed' || sig.match_status === 'rejected') {
       throw new PaymentRequestError(409, 'Tin này đã được xử lý', 'already_resolved')
     }

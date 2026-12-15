@@ -1,4 +1,4 @@
-# Phím tắt mẫu ONI cho iPhone (biến động số dư)
+# Phím tắt mẫu ONI cho iPhone (thông báo giao dịch)
 
 Quyết định 2026-12-15: ONI phát hành Phím tắt mẫu cho mọi shop. Phím tắt mẫu **không chứa bí mật**: khoá thiết bị
 chỉ được tạo khi chủ shop quét mã kết nối, và được lưu trong một tệp trên iPhone.
@@ -23,7 +23,7 @@ NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL=https://www.icloud.com/shortcuts/…
 | 6 | Lưu tệp | Vào `Shortcuts/ONI/device.json`, **Ghi đè nếu tệp tồn tại**, tắt *Hỏi nơi lưu* |
 | 7 | Hiện thông báo | `Đã kết nối với [shop_name], tài khoản …[account_tail]` |
 
-## 2. "ONI – Gửi biến động số dư"
+## 2. "ONI – Gửi thông báo giao dịch"
 
 Nhận đầu vào là văn bản (nội dung thông báo).
 
@@ -40,7 +40,7 @@ Không hiện thông báo khi thành công (tránh làm phiền mỗi lần ti�
 
 1. Phím tắt › Tự động hoá › **+** › *Ứng dụng nhận được thông báo* (iOS 18+: "Khi tôi nhận được thông báo từ").
 2. Chọn app ngân hàng (TPBank Mobile, VCB Digibank, MB Bank…), **Chạy ngay**, tắt *Thông báo khi chạy*.
-3. Hành động: *Chạy phím tắt* "ONI – Gửi biến động số dư", đầu vào = **Nội dung thông báo**.
+3. Hành động: *Chạy phím tắt* "ONI – Gửi thông báo giao dịch", đầu vào = **Nội dung thông báo**.
 
 ## Lưu ý an toàn cho chủ shop
 
