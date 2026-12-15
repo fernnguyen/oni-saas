@@ -105,26 +105,27 @@ gợi ý** vì mã này đoán được.
 QR bị chụp màn hình, chia sẻ, lưu trong ảnh. pay-personal cũng không nhúng khóa vào QR. Oni dùng **mã ghép đôi
 một lần**:
 
-1. Owner/Manager (quyền mới `payments.bank_devices.manage`) vào **Cài đặt → Thanh toán → Thiết bị báo tiền** và
-   bấm *Thêm iPhone*. Chọn **quỹ ngân hàng** (`payment_funds` loại `bank`, phải có `account_number`) và đặt tên máy.
-2. Server tạo `pairing_code` 128-bit, **sống 10 phút, dùng 1 lần**, gắn với `(tenant, branch, fund, tên máy, người tạo)`.
+1. **Chỉ chủ shop** (vai trò `owner` trong `user_tenants`) vào **Quản lý chi nhánh → Thiết bị báo tiền**
+   (`/settings/bank-notify`) và bấm *Ghép iPhone*. Chọn **quỹ ngân hàng** (`payment_funds` loại `bank`, phải có `account_number`) và đặt tên máy.
+2. Server tạo `pairing_code` 192-bit, **sống 10 phút, dùng 1 lần**, gắn với `(tenant, branch, fund, tên máy, người tạo)`.
    Lưu dạng hash.
-3. Màn hình hiện QR chứa `https://<app>/pair/<pairing_code>` và link cài Phím tắt mẫu "Oni Báo Tiền". Phím tắt
-   mẫu chia sẻ qua iCloud và **không chứa bí mật nào**.
-4. Lần chạy đầu, Phím tắt dùng hành động *Quét mã QR*, rồi `POST /api/ingest/bank-notify/pair { code }`.
-   Server trả `device_key` (`oni_dev_` + 32 byte ngẫu nhiên base62) **đúng một lần**, hủy mã ghép đôi và lưu
-   `sha256(device_key)`.
+3. Màn hình hiện QR chứa `https://<app>/api/public/bank-notify/pair?s=<shopId>&c=<pairing_code>`. QR được vẽ
+   **trên server Oni** (thư viện `qrcode`), không qua dịch vụ QR bên ngoài. Phím tắt mẫu chia sẻ qua iCloud và
+   **không chứa bí mật nào** (xem `docs/IPHONE-SHORTCUT-TEMPLATE.md`).
+4. Phím tắt "ONI – Ghép thiết bị" *Quét mã QR*, rồi `POST` đúng URL đó (GET trả 405 để mở nhầm bằng Camera
+   không ghép được). Server trả `device_key` dạng `oni_dev.<shopId>.<32 byte base64url>` **đúng một lần**, đánh dấu
+   mã đã dùng và chỉ lưu `sha256(device_key)`. `shopId` nằm trong khoá để endpoint công khai tìm được CSDL của shop.
 5. Phím tắt lưu khóa vào tệp `Shortcuts/Oni/device-key.txt`. Automation đọc khóa từ tệp này.
-6. Oni gửi thông báo cho **owner** mỗi khi có máy mới ghép đôi: tên máy, tài khoản, người tạo, thời gian.
+6. Oni phát sự kiện `BANK_DEVICE_PAIRED` (Telegram/push, bật trong Cài đặt thông báo) mỗi khi có máy mới ghép đôi.
 
 > Hạn chế đã biết: tệp trong iCloud Drive/Shortcuts đồng bộ sang các thiết bị cùng Apple ID. Hướng dẫn chủ shop
 > tắt đồng bộ iCloud Drive cho Phím tắt nếu dùng chung Apple ID. Rủi ro còn lại được chặn bởi §2 và §7.3:
 > lộ khóa **không** đủ để tự gạch nợ vượt ngưỡng.
 
 ### 5.2 Vòng đời thiết bị
-- Mỗi chi nhánh tối đa 5 máy (cấu hình theo gói).
+- Mỗi chi nhánh tối đa 5 máy đang hoạt động.
 - Thu hồi: chỉ cần 1 click, có hiệu lực ngay, giữ nguyên lịch sử. Đổi khóa = thu hồi rồi ghép đôi lại.
-- Tự **tạm khóa** máy khi: hơn 20 tin không parse được trong 1 giờ, hoặc có tin báo tài khoản khác tài khoản đã
+- *(Chưa làm — P4)* Tự **tạm khóa** máy khi: hơn 20 tin không parse được trong 1 giờ, hoặc có tin báo tài khoản khác tài khoản đã
   gắn, hoặc vượt rate-limit liên tục. Owner phải bật lại.
 - Đổi `account_number` của quỹ, hoặc xoá quỹ, sẽ vô hiệu hoá mọi máy gắn với quỹ đó.
 
@@ -144,8 +145,10 @@ một lần**:
 }
 ```
 
-- `event_id`: Phím tắt tạo từ *Định dạng ngày* `yyyyMMddHHmmssSSS` + *Số ngẫu nhiên*. Dài 8–100 ký tự
-  `[A-Za-z0-9._:-]`. Khi gửi lại phải **giữ nguyên** `event_id`.
+- `event_id`: Phím tắt mẫu dùng *Tạo hàm băm* SHA-256 của `message` (thông báo ngân hàng có giờ và số dư nên
+  hai giao dịch khác nhau cho hai hash khác nhau; một thông báo chạy automation hai lần cho cùng hash → `duplicate`).
+  Dài 8–100 ký tự `[A-Za-z0-9._:-]`.
+- Khoá cũng nhận qua `Authorization: Bearer …`.
 - `app` do Phím tắt cấu hình tĩnh, mỗi automation dùng cho một app ngân hàng. Server chỉ dùng `app` để chọn parser
   và **không tin** giá trị này để xác thực.
 - `message` tối đa 2.000 ký tự.
@@ -165,8 +168,7 @@ Phản hồi:
 
 ### 6.2 Bảo vệ endpoint
 - Tra khóa bằng `sha256(key)` qua index unique, sau đó so sánh lại bằng `timingSafeEqual`.
-- Rate-limit: 60 tin/phút/máy, 20 lần sai khóa/phút/IP. Dùng Redis sẵn có (`REDIS_CACHING_USAGE.md`), fallback
-  bảng đếm Postgres.
+- Rate-limit: 60 tin/phút/máy (đếm trên `bank_signals`). *(Chưa làm)* 20 lần sai khoá/phút/IP qua Redis.
 - **Không log** khóa, header, body. Chỉ log `device_id`, mã kết quả và độ dài body.
 - Lọc OTP: tin chứa `OTP|mã xác thực|ma xac thuc|không chia sẻ` sẽ trả `ignored` và **không lưu**.
 
@@ -300,7 +302,7 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
 |---|---|---|
 | P0 | PR #16 webhook SePay | ✅ đã mở PR |
 | P1 ✅ | `payment_requests` + QR theo mã `ONI…` ở CheckoutModal và công nợ khách, trang `/pay/{token}` gửi khách. SePay khớp theo mã mới | Luồng tạo đơn → gửi QR chạy được với SePay |
-| P2 | Ghép đôi iPhone, `POST /api/ingest/bank-notify`, parser TPBank/VCB/MB, `bank_signals`, hộp tin | Chủ shop thấy tiền về trong Oni |
+| P2 ✅ | Ghép đôi iPhone, `POST /api/ingest/bank-notify`, parser TPBank/VCB/MB, `bank_signals`, hộp tin | Chủ shop thấy tiền về trong Oni |
 | P3 | Khớp theo mã, gợi ý realtime ở POS, nút Xác nhận, `postBankTransferTx` + công nợ khách + phân bổ thu nợ, hoàn tác | Thu ngân gạch nợ 1 chạm |
 | P4 | Tự áp dụng có điều kiện (§7.3), cảnh báo bất thường, báo cáo đối soát | Đơn nhỏ tự cập nhật |
 | P5 | SePay ghi vào `bank_signals`, chống trùng chéo nguồn | Một hộp tin cho mọi nguồn |

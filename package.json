@@ -37,12 +37,14 @@
     "oni:restore": "tsx scripts/restore.ts",
     "release:web": "tsx scripts/release-web.ts",
     "test:sepay": "TZ=Asia/Ho_Chi_Minh TSX_TSCONFIG_PATH=apps/web/tsconfig.json node --import tsx --test --test-force-exit tests/sepay/*.test.ts",
-    "test:payment-requests": "TZ=Asia/Ho_Chi_Minh TSX_TSCONFIG_PATH=apps/web/tsconfig.json node --import tsx --test --test-force-exit tests/payment-requests/*.test.ts"
+    "test:payment-requests": "TZ=Asia/Ho_Chi_Minh TSX_TSCONFIG_PATH=apps/web/tsconfig.json node --import tsx --test --test-force-exit tests/payment-requests/*.test.ts",
+    "test:bank-notify": "TZ=Asia/Ho_Chi_Minh TSX_TSCONFIG_PATH=apps/web/tsconfig.json node --import tsx --test --test-force-exit tests/bank-notify/*.test.ts"
   },
   "devDependencies": {
     "@babel/core": "^7.20.0",
     "@babel/plugin-transform-react-jsx": "^7.20.0",
     "@types/node": "^25.6.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "19.1.10",
     "@types/react-dom": "19.1.10",
     "babel-preset-expo": "~54.0.11",
@@ -70,6 +72,7 @@
     "lucide-react": "^1.16.0",
     "next": "16.2.6",
     "postcss": "^8.5.14",
+    "qrcode": "1.5.4",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-konva": "^19.2.4",
