@@ -10,7 +10,7 @@ import { createPaymentRequest, settlePaymentRequestTx } from '../../apps/web/lib
 import {
   completePairing, confirmSignal, createPairing, getReconciliation, ingestNotification, rejectSignal, resumeDevice, reverseSignal,
   suspendDevice, RATE_LIMIT_PER_MINUTE, SUSPEND_AFTER_UNREADABLE, listDevices, listSignals, MAX_DEVICES_PER_BRANCH, revokeDevice,
-  sha256, shopIdFromDeviceKey, validateIngestBody,
+  sha256, shopIdFromDeviceKey, validateIngestBody, relinkLocalOrderSignals,
 } from '../../apps/web/lib/server/bankNotify/service'
 
 // iPhone bank notifications against a DISPOSABLE Postgres with the current schema (drizzle push):
@@ -604,4 +604,23 @@ test('a connection test from the Shortcut answers without storing a notice; wron
     shopId: BRANCH, deviceKey: d.deviceKey, body, settings: { enabled: false, auto_post: true, auto_max_amount: 100000 },
   })
   assert.equal(off.http, 403, 'the test tells the owner the branch is on SePay')
+})
+
+test('a transfer paid with LORD-… before the order synced is linked once the order reaches the server', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  const localId = '9a8b7c6d-1111-4222-8333-44445f1e2d3c'
+  const early = await send(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+35,000VND SD: 1,000VND ND: LORD-5F1E2D3C chuyen khoan')
+  assert.equal(early.status === 'received' && early.match_status, 'unmatched', 'no such order yet')
+  assert.equal(await relinkLocalOrderSignals(connector, BRANCH, localId), 0, 'still not synced')
+
+  await q(`INSERT INTO orders (id, order_no, reference_no, tenant_id, branch_id, status, total_amount, paid_amount, debt_amount, customer_id, customer_name, payment_method, created_at)
+           VALUES ('ORD-LOCAL-1', NULL, $3, $1, $2, 'completed', '35000', '0', '35000', 'C-1', 'Khách A', 'debt', now())`, [TENANT, BRANCH, localId])
+  assert.equal(await relinkLocalOrderSignals(connector, BRANCH, localId), 1)
+  const [sig] = await q(`SELECT match_status, payment_request_id, match_reason FROM bank_signals WHERE id = $1`, [(early as any).signal_id])
+  assert.equal(sig.match_status, 'suggested', 'a person confirms; nothing posted by itself')
+  assert.ok(sig.payment_request_id)
+  assert.match(sig.match_reason, /ORD-LOCAL-1.*LORD-5F1E2D3C/)
+  assert.equal((await q(`SELECT paid_amount FROM orders WHERE id = 'ORD-LOCAL-1'`))[0].paid_amount, '0')
+  assert.equal(await relinkLocalOrderSignals(connector, BRANCH, localId), 0, 'linked once')
 })

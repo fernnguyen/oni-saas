@@ -745,3 +745,36 @@ export function looksLikeMoney(text: string): boolean {
   const t = String(text || '')
   return /\d{1,3}(?:[.,]\d{3})+/.test(t) || /\d{4,}\s*(?:vnd|vnđ|đ|d\b)/i.test(t) || /[+-]\s?\d{4,}/.test(t)
 }
+
+/**
+ * A bill printed before its order reached the server pays with LORD-<last 8 of the POS id>. A transfer
+ * that arrives before the order syncs is stored "unmatched" (no such order yet). Once the order is synced
+ * (orders.reference_no = the POS id), point those notices at the order's QR as suggestions to confirm.
+ * Never posts money by itself.
+ */
+export async function relinkLocalOrderSignals(connector: IDataConnector, shopId: string, localOrderId: string): Promise<number> {
+  const suffix = String(localOrderId || '').replace(/[^0-9a-fA-F]/g, '').slice(-8).toUpperCase()
+  if (suffix.length !== 8 || typeof (connector as any).withTransaction !== 'function') return 0
+  return (connector as any).withTransaction(async (tx: any) => {
+    const tenantId = tx.tenantId ?? ''
+    const signals = await tx.query(
+      `SELECT id, content, message FROM bank_signals
+        WHERE tenant_id = $1 AND branch_id = $2 AND match_status = 'unmatched' AND direction = 'in'
+          AND received_at > now() - interval '30 days'
+          AND regexp_replace(upper(COALESCE(content, '') || ' ' || COALESCE(message, '')), '[^A-Z0-9]', '', 'g') LIKE $3
+        FOR UPDATE`,
+      [tenantId, shopId, `%LORD${suffix}%`],
+    )
+    if (!signals.length) return 0
+    const m = await findOrderRequestByRefsTx(tx, shopId, [`LORD${suffix}`], {})
+    if (m.kind !== 'request') return 0
+    for (const s of signals) {
+      await tx.query(
+        `UPDATE bank_signals SET match_status = 'suggested', payment_request_id = $3, match_reason = $4
+          WHERE tenant_id = $1 AND id = $2 AND match_status = 'unmatched'`,
+        [tenantId, s.id, m.request.id, `Đơn ${m.orderNo} (in lúc chưa đồng bộ: LORD-${suffix}) đã lên hệ thống, cần xác nhận`],
+      )
+    }
+    return signals.length
+  })
+}

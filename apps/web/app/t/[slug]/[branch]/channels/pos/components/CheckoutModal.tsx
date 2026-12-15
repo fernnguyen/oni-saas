@@ -2029,6 +2029,10 @@ export function CheckoutModal({
             isSuccessDirect = true
             serverId = data.order_id
             serverOrderNo = data.order_no
+          } else if (res.status >= 400 && res.status < 500) {
+            // The server refused the order itself: say so now instead of failing silently in the queue
+            const body = await res.json().catch(() => ({} as { message?: string }))
+            toast.error(`Đơn đã lưu trên máy nhưng chưa lên được hệ thống: ${body?.message || `lỗi ${res.status}`}`, { duration: 10000 })
           }
         } catch (e) {
           console.error('Direct sync failed, falling back to queue:', e)
