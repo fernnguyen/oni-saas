@@ -11,8 +11,8 @@ import type { Device } from './shared'
 
 // Signed templates built by scripts/shortcuts/build_shortcuts.py and served from public/shortcuts.
 // An iCloud link in NEXT_PUBLIC_ONI_SHORTCUT_* (a template rebuilt on an iPhone) takes precedence.
-const templatePairUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL || '/api/public/shortcuts/oni-ket-noi-iphone'
-const templateNotifyUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL || '/api/public/shortcuts/oni-gui-thong-bao-chuyen-khoan'
+const templatePairUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL || '/shortcuts/oni-ket-noi-iphone.shortcut'
+const templateNotifyUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL || '/shortcuts/oni-gui-thong-bao-chuyen-khoan.shortcut'
 const PAIR_NAME = 'ONI – Kết nối iPhone'
 const NOTIFY_NAME = 'ONI – Gửi thông báo chuyển khoản'
 const TEST_WAIT_MS = 3 * 60 * 1000
