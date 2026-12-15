@@ -280,9 +280,17 @@ test('an unmatched report is assigned by hand; reject closes a report without po
   const other = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+11,000VND SD: 2,011,000VND ND: tien ca phe')
   const before = await fundBalance()
   await rejectSignal(connector, { shopId: BRANCH, signalId: other, by: 'owner-1', reason: 'Không phải tiền hàng' })
-  await assert.rejects(confirmAs(other), /đã được xử lý/)
   await assert.rejects(rejectSignal(connector, { shopId: BRANCH, signalId: other, by: 'owner-1' }), /đã được xử lý/)
   assert.equal(await fundBalance(), before)
+
+  // Dismissed by mistake: it can still be assigned to a QR and posted, once
+  await seedOrder('ORD-P3-6B', 11000)
+  const again = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-6B', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  await assert.rejects(confirmAs(other), /Chọn yêu cầu thanh toán/)
+  assert.equal((await confirmAs(other, { requestId: again.request.id })).status, 'posted')
+  assert.equal(await orderPaid('ORD-P3-6B'), 11000)
+  assert.equal(await fundBalance(), before + 11000)
+  await assert.rejects(confirmAs(other, { requestId: again.request.id }), /đã được xử lý/)
 })
 
 test('a debt QR needs debt rights to confirm; a cancelled QR posts nothing', { skip }, async () => {

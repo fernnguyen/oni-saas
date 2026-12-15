@@ -549,7 +549,8 @@ export async function confirmSignalTx(
       [tenantId, input.shopId, input.signalId],
     )
     if (!sig) throw new PaymentRequestError(404, 'Không tìm thấy thông báo chuyển khoản')
-    if (sig.match_status === 'confirmed' || sig.match_status === 'rejected') {
+    // A dismissed notice can still be assigned later (the cashier changed their mind); a posted one cannot
+    if (sig.match_status === 'confirmed') {
       throw new PaymentRequestError(409, 'Tin này đã được xử lý', 'already_resolved')
     }
     const amount = Number(sig.amount)

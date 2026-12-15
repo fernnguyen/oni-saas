@@ -162,7 +162,7 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
                       </td>
                       <td className="whitespace-nowrap px-4 py-2 text-slate-500">{s.device_name || '—'}</td>
                       <td className="px-4 py-2 text-right">
-                        {['suggested', 'unmatched', 'possible_duplicate'].includes(s.match_status) && s.parse_status === 'ok' && s.direction === 'in' ? (
+                        {['suggested', 'unmatched', 'possible_duplicate', 'rejected'].includes(s.match_status) && s.parse_status === 'ok' && s.direction === 'in' ? (
                           assigningId === s.id ? (
                             <div className="flex min-w-56 flex-col items-end gap-1">
                               <select
@@ -194,7 +194,7 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
                             </div>
                           ) : (
                             <div className="flex justify-end gap-1">
-                              {s.payment_request_id ? (
+                              {s.payment_request_id && s.match_status !== 'rejected' ? (
                                 <button
                                   type="button"
                                   disabled={busySignal === s.id}
@@ -206,20 +206,20 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => { setAssignTo(''); setAssigningId(s.id) }}
+                                  onClick={() => { setAssignTo(s.payment_request_id ?? ''); setAssigningId(s.id) }}
                                   className="rounded border border-emerald-300 px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50"
                                 >
                                   Gán QR
                                 </button>
                               )}
-                              <button
+                              {s.match_status !== 'rejected' && <button
                                 type="button"
                                 disabled={busySignal === s.id}
                                 onClick={() => actOnSignal(s, 'reject')}
                                 className="rounded border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50"
                               >
                                 Bỏ qua
-                              </button>
+                              </button>}
                             </div>
                           )
                         ) : s.match_status === 'confirmed' ? (
