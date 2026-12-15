@@ -327,7 +327,7 @@ export function buildNavGroups(options: BuildNavOptions, permissions: string[]):
         { href: joinPath(base, '/settings/departments'), label: 'Phòng ban', icon: Network, permission: 'departments.view' },
         { href: joinPath(base, '/settings/kitchen'), label: 'Bar / Bếp', icon: ChefHat, permission: 'settings.view', featureGate: 'kitchen_display' },
         { href: joinPath(base, '/settings/employees'),  label: 'Nhân viên',   icon: Contact,     permission: 'dashboard.view' },
-        { href: joinPath(base, '/settings/bank-notify'), label: 'Thiết bị báo tiền', icon: Smartphone, permission: 'debt.view' },
+        { href: joinPath(base, '/settings/bank-notify'), label: 'Biến động số dư', icon: Smartphone, permission: 'debt.view' },
         { href: joinPath(base, '/settings/cost-allocation'), label: 'Phân bổ chi phí', icon: Percent, permission: 'settings.view' },
         { href: joinPath(base, '/settings/assets'), label: 'Tài sản', icon: Landmark, permission: 'assets.view' },
         { href: joinPath(base, '/settings/warehouses'), label: 'Danh mục kho', icon: Warehouse, permission: 'settings.view' },

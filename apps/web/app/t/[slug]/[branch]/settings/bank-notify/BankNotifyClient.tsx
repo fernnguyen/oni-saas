@@ -11,6 +11,7 @@ import { Smartphone, ShieldCheck, ShieldOff, Inbox, Plus, Download, Info, Refres
 import { SlideOver } from '@/app/components/ui/SlideOver'
 import { EmptyState } from '@/app/components/ui/EmptyState'
 import { useConfirm } from '@/app/components/ui/ConfirmProvider'
+import { confirmBankSignal, rejectBankSignal, type PaymentRequestDTO } from '@/lib/pos/paymentRequestClient'
 
 interface Props {
   shopId: string
@@ -49,6 +50,8 @@ interface Signal {
   match_reason: string | null
   message: string | null
   received_at: string
+  direction: 'in' | 'out' | null
+  payment_request_id: string | null
 }
 
 interface Pairing {
@@ -91,6 +94,9 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
   const [pairing, setPairing] = useState<Pairing | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [statusFilter, setStatusFilter] = useState('')
+  const [busySignal, setBusySignal] = useState<string | null>(null)
+  const [assigningId, setAssigningId] = useState<string | null>(null)
+  const [assignTo, setAssignTo] = useState('')
 
   const devicesQ = useQuery({
     queryKey: ['bank-notify-devices', shopId],
@@ -106,6 +112,45 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
       ).then((r) => r.data),
     refetchInterval: 15000,
   })
+  const openRequestsQ = useQuery({
+    queryKey: ['payment-requests-open', shopId],
+    enabled: !!assigningId,
+    queryFn: () =>
+      fetchJson<{ data: PaymentRequestDTO[] }>(`/api/shops/${shopId}/payment-requests?open=1&limit=100`).then((r) => r.data),
+  })
+
+  async function actOnSignal(s: Signal, action: 'confirm' | 'reject', requestId?: string) {
+    setBusySignal(s.id)
+    try {
+      if (action === 'confirm') {
+        const r = await confirmBankSignal(shopId, s.id, requestId)
+        toast.success(r.status === 'posted' ? `Đã ghi sổ ${vnd(s.amount)}` : (r.reason || 'Khoản này đã được ghi sổ'))
+      } else {
+        await rejectBankSignal(shopId, s.id)
+        toast.success('Đã bỏ qua')
+      }
+      setAssigningId(null)
+      queryClient.invalidateQueries({ queryKey: ['bank-notify-signals', shopId] })
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusySignal(null)
+    }
+  }
+
+  async function askConfirm(s: Signal) {
+    await confirm({
+      title: `Ghi sổ ${vnd(s.amount)} vào ${s.request_code}?`,
+      description:
+        'Tin này do iPhone tự báo. Chỉ xác nhận khi đã thấy tiền về trong app ngân hàng. ' +
+        (s.match_status === 'possible_duplicate' ? 'Lưu ý: tin có thể trùng với tin từ thiết bị khác. ' : '') +
+        'Khoản tiền sẽ được gạch vào đơn / công nợ ngay.',
+      confirmLabel: 'Ghi sổ',
+      variant: 'success',
+      onConfirm: () => actOnSignal(s, 'confirm'),
+    })
+  }
+
   const fundsQ = useQuery({
     queryKey: ['payment-funds', shopId, 'active'],
     enabled: isOwner && pairOpen,
@@ -132,7 +177,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
   }, [pairing])
   useEffect(() => {
     if (pairing && baseline !== null && pairingCount > baseline) {
-      toast.success('Đã ghép thiết bị')
+      toast.success('Đã kết nối iPhone')
       setPairing(null)
       setPairOpen(false)
       setBaseline(null)
@@ -164,7 +209,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
   async function revoke(d: Device) {
     await confirm({
       title: `Thu hồi "${d.name}"?`,
-      description: 'Thiết bị này sẽ không gửi được tin báo tiền nữa. Muốn dùng lại phải ghép đôi lại từ đầu.',
+      description: 'Thiết bị này sẽ không gửi được biến động số dư nữa. Muốn dùng lại phải kết nối lại từ đầu.',
       confirmLabel: 'Thu hồi',
       variant: 'danger',
       onConfirm: async () => {
@@ -185,7 +230,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-900">
-            <Smartphone className="h-5 w-5 text-orange-500" /> Thiết bị báo tiền
+            <Smartphone className="h-5 w-5 text-orange-500" /> Biến động số dư
           </h1>
           <p className="mt-1 text-sm text-slate-500">
             iPhone của chủ shop chuyển tiếp thông báo biến động số dư về {shopName} qua Phím tắt ONI.
@@ -197,7 +242,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
             onClick={openPair}
             className="inline-flex items-center gap-2 rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white hover:bg-orange-600"
           >
-            <Plus className="h-4 w-4" /> Ghép iPhone
+            <Plus className="h-4 w-4" /> Kết nối iPhone
           </button>
         )}
       </div>
@@ -205,15 +250,16 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
       <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
         <Info className="mt-0.5 h-4 w-4 shrink-0" />
         <p>
-          Tin từ iPhone là thông tin máy tự báo, <b>chưa được ghi sổ</b>. Hiện tại ONI chỉ ghi nhận và gợi ý yêu cầu thanh toán
-          khớp mã ONI…; thu ngân vẫn xác nhận như trước. Khoản tiền về qua SePay vẫn tự gạch nợ.
+          Tin từ iPhone là thông tin máy tự báo, <b>chưa được ghi sổ</b> cho tới khi có người bấm <b>Xác nhận</b> (ở đây hoặc
+          trên màn QR của POS). Chỉ xác nhận khi đã thấy tiền trong app ngân hàng. Nếu SePay cũng báo cùng khoản, ONI chỉ ghi sổ
+          một lần.
         </p>
       </div>
 
       {isOwner && (
         <section className="rounded-xl border border-slate-200 bg-white">
           <header className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-            <h2 className="font-medium text-slate-800">Thiết bị đã ghép</h2>
+            <h2 className="font-medium text-slate-800">iPhone đã kết nối</h2>
             <span className="text-xs text-slate-500">Tối đa 5 thiết bị / chi nhánh · chỉ chủ shop quản lý</span>
           </header>
           {devicesQ.isLoading ? (
@@ -225,7 +271,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
               <EmptyState
                 icon={<Smartphone className="h-6 w-6" />}
                 title="Chưa có thiết bị nào"
-                description="Bấm “Ghép iPhone”, rồi quét mã QR bằng Phím tắt ONI trên iPhone nhận thông báo ngân hàng."
+                description="Bấm “Kết nối iPhone”, rồi quét mã QR bằng Phím tắt ONI trên iPhone nhận thông báo ngân hàng."
               />
             </div>
           ) : (
@@ -239,7 +285,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
                       {d.revoked_at && <span className="rounded bg-slate-100 px-1.5 text-xs font-normal text-slate-500">Đã thu hồi</span>}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      {d.fund_name || 'Quỹ'} {d.bank_name ? `· ${d.bank_name}` : ''} · …{d.account_tail} · ghép {when(d.created_at)} · tin gần nhất{' '}
+                      {d.fund_name || 'Quỹ'} {d.bank_name ? `· ${d.bank_name}` : ''} · …{d.account_tail} · kết nối {when(d.created_at)} · tin gần nhất{' '}
                       {when(d.last_seen_at)} · {d.signal_count} tin
                     </p>
                   </div>
@@ -262,7 +308,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
       <section className="rounded-xl border border-slate-200 bg-white">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
           <h2 className="flex items-center gap-2 font-medium text-slate-800">
-            <Inbox className="h-4 w-4 text-slate-500" /> Hộp tin báo tiền
+            <Inbox className="h-4 w-4 text-slate-500" /> Biến động số dư từ iPhone
           </h2>
           <div className="flex items-center gap-2">
             <select
@@ -301,6 +347,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
                   <th className="px-4 py-2">Nội dung</th>
                   <th className="px-4 py-2">Khớp</th>
                   <th className="px-4 py-2">Thiết bị</th>
+                  <th className="px-4 py-2 text-right">Xử lý</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -330,6 +377,69 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
                         {s.match_reason && <p className="mt-1 text-xs text-slate-400">{s.match_reason}</p>}
                       </td>
                       <td className="whitespace-nowrap px-4 py-2 text-slate-500">{s.device_name || '—'}</td>
+                      <td className="px-4 py-2 text-right">
+                        {['suggested', 'unmatched', 'possible_duplicate'].includes(s.match_status) && s.parse_status === 'ok' && s.direction === 'in' ? (
+                          assigningId === s.id ? (
+                            <div className="flex min-w-56 flex-col items-end gap-1">
+                              <select
+                                value={assignTo}
+                                onChange={(e) => setAssignTo(e.target.value)}
+                                className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs"
+                              >
+                                <option value="">{openRequestsQ.isLoading ? 'Đang tải…' : 'Chọn QR đang mở'}</option>
+                                {(openRequestsQ.data ?? []).map((r) => (
+                                  <option key={r.id} value={r.id}>
+                                    {r.code} · {r.kind === 'order' ? `Đơn ${r.order_no}` : `Nợ ${r.customer_name || ''}`} · còn{' '}
+                                    {vnd(Number(r.amount) - Number(r.paid_amount))}
+                                  </option>
+                                ))}
+                              </select>
+                              <div className="flex gap-1">
+                                <button type="button" onClick={() => setAssigningId(null)} className="rounded border border-slate-200 px-2 py-1 text-xs">
+                                  Huỷ
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!assignTo || busySignal === s.id}
+                                  onClick={() => actOnSignal(s, 'confirm', assignTo)}
+                                  className="rounded bg-emerald-600 px-2 py-1 text-xs text-white disabled:opacity-50"
+                                >
+                                  Gán & ghi sổ
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex justify-end gap-1">
+                              {s.payment_request_id ? (
+                                <button
+                                  type="button"
+                                  disabled={busySignal === s.id}
+                                  onClick={() => askConfirm(s)}
+                                  className="rounded bg-emerald-600 px-2 py-1 text-xs text-white hover:bg-emerald-700 disabled:opacity-50"
+                                >
+                                  Xác nhận
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => { setAssignTo(''); setAssigningId(s.id) }}
+                                  className="rounded border border-emerald-300 px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50"
+                                >
+                                  Gán QR
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busySignal === s.id}
+                                onClick={() => actOnSignal(s, 'reject')}
+                                className="rounded border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                Bỏ qua
+                              </button>
+                            </div>
+                          )
+                        ) : null}
+                      </td>
                     </tr>
                   )
                 })}
@@ -346,25 +456,25 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
             Tải 2 Phím tắt mẫu của ONI:{' '}
             {templatePairUrl ? (
               <a className="text-orange-600 underline" href={templatePairUrl} target="_blank" rel="noreferrer">
-                <Download className="mr-1 inline h-3.5 w-3.5" />ONI – Ghép thiết bị
+                <Download className="mr-1 inline h-3.5 w-3.5" />ONI – Kết nối iPhone
               </a>
             ) : (
-              <b>ONI – Ghép thiết bị</b>
+              <b>ONI – Kết nối iPhone</b>
             )}{' '}
             và{' '}
             {templateNotifyUrl ? (
               <a className="text-orange-600 underline" href={templateNotifyUrl} target="_blank" rel="noreferrer">
-                <Download className="mr-1 inline h-3.5 w-3.5" />ONI – Báo tiền
+                <Download className="mr-1 inline h-3.5 w-3.5" />ONI – Gửi biến động số dư
               </a>
             ) : (
-              <b>ONI – Báo tiền</b>
+              <b>ONI – Gửi biến động số dư</b>
             )}
             .
           </li>
-          <li>Ở máy tính, bấm “Ghép iPhone”. Trên iPhone, chạy “ONI – Ghép thiết bị” và quét mã QR (không quét bằng Camera).</li>
+          <li>Ở máy tính, bấm “Kết nối iPhone”. Trên iPhone, chạy “ONI – Kết nối iPhone” và quét mã QR (không quét bằng Camera).</li>
           <li>
             Trong ứng dụng Phím tắt › Tự động hoá, tạo “Khi tôi nhận được thông báo từ” ứng dụng ngân hàng, chọn chạy ngay, và gọi
-            “ONI – Báo tiền”.
+            “ONI – Gửi biến động số dư”.
           </li>
           <li>Không dán khoá thiết bị vào nơi khác. Mất máy hoặc đổi máy: thu hồi thiết bị ở trang này.</li>
         </ol>
@@ -376,7 +486,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
           setPairOpen(false)
           setPairing(null)
         }}
-        title="Ghép iPhone báo tiền"
+        title="Kết nối iPhone nhận biến động số dư"
         width={460}
       >
         {!pairing ? (
@@ -411,7 +521,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
               onClick={() => createPairing.mutate()}
               className="w-full rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-50"
             >
-              {createPairing.isPending ? 'Đang tạo…' : 'Tạo mã ghép đôi'}
+              {createPairing.isPending ? 'Đang tạo…' : 'Tạo mã kết nối'}
             </button>
           </div>
         ) : secondsLeft > 0 ? (
@@ -421,7 +531,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
               dangerouslySetInnerHTML={{ __html: pairing.qr_svg }}
             />
             <p className="text-sm text-slate-700">
-              Mở <b>ONI – Ghép thiết bị</b> trên iPhone và quét mã này.
+              Mở <b>ONI – Kết nối iPhone</b> trên iPhone và quét mã này.
             </p>
             <p className="text-xs text-slate-500">
               Dùng một lần · tài khoản …{pairing.fund.account_tail} · còn {Math.floor(secondsLeft / 60)}:

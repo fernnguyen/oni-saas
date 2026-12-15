@@ -60,3 +60,46 @@ export function paymentShareUrl(shopId: string, shareToken: string) {
 }
 
 export const toVnd = (v: number | string) => `${Number(v || 0).toLocaleString('vi-VN')}đ`
+
+// ── iPhone bank notifications (P3): reports matched to a payment request, and acting on them ──
+
+export interface BankSignalDTO {
+  id: string
+  device_name: string | null
+  bank: string | null
+  amount: string | null
+  content: string | null
+  match_status: 'unmatched' | 'suggested' | 'possible_duplicate' | 'confirmed' | 'rejected'
+  match_reason: string | null
+  payment_request_id: string | null
+  received_at: string
+}
+
+export async function fetchRequestSignals(shopId: string, requestId: string): Promise<BankSignalDTO[]> {
+  const res = await fetch(`/api/shops/${shopId}/bank-notify/signals?request_id=${encodeURIComponent(requestId)}&limit=20`)
+  if (!res.ok) return []
+  const json = await res.json().catch(() => ({}))
+  return Array.isArray(json?.data) ? json.data : []
+}
+
+export async function confirmBankSignal(shopId: string, signalId: string, requestId?: string) {
+  const res = await fetch(`/api/shops/${shopId}/bank-notify/signals/${signalId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(requestId ? { request_id: requestId } : {}),
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json?.error || 'Không xác nhận được')
+  return json.data as { status: 'posted' | 'already_posted'; reason: string | null; request_status: string | null; order_fully_paid: boolean; excess: number; excess_to: string | null }
+}
+
+export async function rejectBankSignal(shopId: string, signalId: string, reason?: string) {
+  const res = await fetch(`/api/shops/${shopId}/bank-notify/signals/${signalId}/reject`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(reason ? { reason } : {}),
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json?.error || 'Không bỏ qua được')
+  return json.data
+}

@@ -1,7 +1,7 @@
-# Phím tắt mẫu ONI cho iPhone (báo tiền)
+# Phím tắt mẫu ONI cho iPhone (biến động số dư)
 
 Quyết định 2026-12-15: ONI phát hành Phím tắt mẫu cho mọi shop. Phím tắt mẫu **không chứa bí mật**: khoá thiết bị
-chỉ được tạo khi chủ shop quét mã ghép đôi, và được lưu trong một tệp trên iPhone.
+chỉ được tạo khi chủ shop quét mã kết nối, và được lưu trong một tệp trên iPhone.
 
 Ai dựng mẫu: một người của ONI, trên iPhone iOS 17+, rồi *Chia sẻ › Sao chép liên kết iCloud* cho từng Phím tắt.
 Đặt hai liên kết vào biến môi trường của web để trang Cài đặt hiển thị nút tải:
@@ -11,7 +11,7 @@ NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL=https://www.icloud.com/shortcuts/…
 NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL=https://www.icloud.com/shortcuts/…
 ```
 
-## 1. "ONI – Ghép thiết bị"
+## 1. "ONI – Kết nối iPhone"
 
 | # | Hành động | Cấu hình |
 |---|---|---|
@@ -21,9 +21,9 @@ NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL=https://www.icloud.com/shortcuts/…
 | 4 | Nếu *Giá trị từ điển* không có giá trị | Hiện thông báo `error` của phản hồi, Dừng phím tắt |
 | 5 | Văn bản | `{"key":"[device_key]","url":"[ingest_url]"}` (hai biến lấy từ phản hồi) |
 | 6 | Lưu tệp | Vào `Shortcuts/ONI/device.json`, **Ghi đè nếu tệp tồn tại**, tắt *Hỏi nơi lưu* |
-| 7 | Hiện thông báo | `Đã ghép với [shop_name], tài khoản …[account_tail]` |
+| 7 | Hiện thông báo | `Đã kết nối với [shop_name], tài khoản …[account_tail]` |
 
-## 2. "ONI – Báo tiền"
+## 2. "ONI – Gửi biến động số dư"
 
 Nhận đầu vào là văn bản (nội dung thông báo).
 
@@ -40,12 +40,12 @@ Không hiện thông báo khi thành công (tránh làm phiền mỗi lần ti�
 
 1. Phím tắt › Tự động hoá › **+** › *Ứng dụng nhận được thông báo* (iOS 18+: "Khi tôi nhận được thông báo từ").
 2. Chọn app ngân hàng (TPBank Mobile, VCB Digibank, MB Bank…), **Chạy ngay**, tắt *Thông báo khi chạy*.
-3. Hành động: *Chạy phím tắt* "ONI – Báo tiền", đầu vào = **Nội dung thông báo**.
+3. Hành động: *Chạy phím tắt* "ONI – Gửi biến động số dư", đầu vào = **Nội dung thông báo**.
 
 ## Lưu ý an toàn cho chủ shop
 
-- Chỉ quét mã ghép đôi bằng Phím tắt ONI, không bằng Camera; mã dùng một lần, hết hạn sau 10 phút.
+- Chỉ quét mã kết nối bằng Phím tắt ONI, không bằng Camera; mã dùng một lần, hết hạn sau 10 phút.
 - Nếu dùng chung Apple ID với người khác, tắt đồng bộ iCloud Drive cho thư mục Phím tắt: tệp `device.json` có thể
   đồng bộ sang máy khác.
-- Mất máy / đổi máy: *Thu hồi* thiết bị trong Oni, rồi ghép lại.
+- Mất máy / đổi máy: *Thu hồi* thiết bị trong Oni, rồi kết nối lại.
 - Tin từ iPhone chỉ là **gợi ý** trong Oni; tiền chưa được ghi sổ cho tới khi thu ngân xác nhận (P3).

@@ -9,12 +9,12 @@ import { supportsPaymentRequests } from '@/lib/server/paymentRequests/service'
 
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }
 const invalid = () =>
-  NextResponse.json({ error: 'Mã ghép đôi không hợp lệ hoặc đã hết hạn. Tạo mã mới trong Cài đặt › Thiết bị báo tiền.' }, { status: 410, headers: NO_STORE })
+  NextResponse.json({ error: 'Mã kết nối không hợp lệ hoặc đã hết hạn. Tạo mã mới trong Cài đặt › Biến động số dư.' }, { status: 410, headers: NO_STORE })
 
 /** Opened with the phone camera instead of the ONI Shortcut: explain, never pair on GET. */
 export async function GET() {
   return NextResponse.json(
-    { error: 'Mở mã QR này bằng Phím tắt "ONI – Ghép thiết bị" trên iPhone, không mở bằng Camera.' },
+    { error: 'Mở mã QR này bằng Phím tắt "ONI – Kết nối iPhone" trên iPhone, không mở bằng Camera.' },
     { status: 405, headers: { ...NO_STORE, Allow: 'POST' } },
   )
 }
@@ -41,8 +41,8 @@ export async function POST(req: NextRequest) {
     if (!paired) return invalid()
 
     await dispatchNotification(shop.tenant_id, shop.id, 'BANK_DEVICE_PAIRED', {
-      title: `🔐 Đã ghép thiết bị báo tiền - ${shop.name}`,
-      message: `Thiết bị "${paired.name}" vừa được ghép với tài khoản …${paired.accountTail}. Nếu không phải bạn, thu hồi ngay trong Cài đặt › Thiết bị báo tiền.`,
+      title: `🔐 iPhone mới kết nối nhận biến động số dư - ${shop.name}`,
+      message: `Thiết bị "${paired.name}" vừa được kết nối với tài khoản …${paired.accountTail}. Nếu không phải bạn, thu hồi ngay trong Cài đặt › Biến động số dư.`,
       url: `/${shop.slug}/settings/bank-notify`,
       data: { device_id: paired.deviceId },
     })
@@ -59,6 +59,6 @@ export async function POST(req: NextRequest) {
     )
   } catch (e) {
     console.error('[bank-notify pair] failed:', (e as Error)?.message)
-    return NextResponse.json({ error: 'Không ghép được thiết bị, thử lại sau' }, { status: 500, headers: NO_STORE })
+    return NextResponse.json({ error: 'Không kết nối được iPhone, thử lại sau' }, { status: 500, headers: NO_STORE })
   }
 }

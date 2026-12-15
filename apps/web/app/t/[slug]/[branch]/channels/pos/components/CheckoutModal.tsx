@@ -17,7 +17,7 @@ import { CustomerSearch } from './CustomerSearch'
 import { useQuery } from '@tanstack/react-query'
 import { calculateHourlyBilling, isTimeChargeProduct, isSystemTimeChargeProduct } from '@oni/core'
 import { VietQRPreview } from '@/app/components/ui/VietQRPreview'
-import { cancelPaymentRequest as cancelPaymentRequestApi, createPaymentRequest as createPaymentRequestApi, fetchPaymentRequest, paymentShareUrl, type PaymentRequestDTO } from '@/lib/pos/paymentRequestClient'
+import { cancelPaymentRequest as cancelPaymentRequestApi, confirmBankSignal, createPaymentRequest as createPaymentRequestApi, fetchPaymentRequest, fetchRequestSignals, paymentShareUrl, type BankSignalDTO, type PaymentRequestDTO } from '@/lib/pos/paymentRequestClient'
 import { useConfirm } from '@/app/components/ui/ConfirmProvider'
 import { BANKS } from '@/lib/constants/banks'
 import { Printer } from 'lucide-react'
@@ -300,6 +300,9 @@ export function CheckoutModal({
   // Payment request (QR mã ONI…) for the order being paid by transfer; null = legacy order-number QR
   const [qrRequest, setQrRequest] = useState<PaymentRequestDTO | null>(null)
   const [qrReceived, setQrReceived] = useState(0)
+  // iPhone reports matched to the QR on screen (P3): shown for a one-tap confirmation
+  const [qrPhoneSignals, setQrPhoneSignals] = useState<BankSignalDTO[]>([])
+  const [confirmingSignal, setConfirmingSignal] = useState<string | null>(null)
   const qrRequestRef = useRef<PaymentRequestDTO | null>(null)
   qrRequestRef.current = qrRequest
   const transferContent = qrRequest?.code || waitingOrderNo
@@ -1290,6 +1293,8 @@ export function CheckoutModal({
         if (pr && isSubscribed) {
           const detail = await fetchPaymentRequest(shopId, pr.id)
           if (detail && isSubscribed) setQrReceived(Number(detail.request.paid_amount) || 0)
+          const signals = await fetchRequestSignals(shopId, pr.id)
+          if (isSubscribed) setQrPhoneSignals(signals.filter((sg) => sg.match_status === 'suggested' || sg.match_status === 'possible_duplicate'))
         }
       } catch (err) {
         console.error('Failed to poll order status:', err)
@@ -2126,6 +2131,7 @@ export function CheckoutModal({
         setWaitingOrderNo(serverOrderNo || local_id.slice(0, 8).toUpperCase())
         setQrRequest(null)
         setQrReceived(0)
+        setQrPhoneSignals([])
         if (isSuccessDirect && serverId) {
           // Unguessable ONI… transfer code; one QR may be paid in several transfers. Falls back to
           // the order number when the shop's connector does not support payment requests.
@@ -2631,6 +2637,34 @@ export function CheckoutModal({
                   >
                     Sao chép link thanh toán gửi khách
                   </button>
+                  {qrPhoneSignals.map((sg) => (
+                    <div key={sg.id} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-left">
+                      <p className="text-[11px] font-semibold text-emerald-900">
+                        📲 {sg.device_name || 'iPhone'} nhận biến động +{fmtVND(Number(sg.amount) || 0)}
+                        {sg.match_status === 'possible_duplicate' ? ' (có thể trùng)' : ''}
+                      </p>
+                      <p className="text-[10px] text-emerald-800/80">Tin từ điện thoại chưa ghi sổ. Kiểm tra rồi xác nhận.</p>
+                      <button
+                        type="button"
+                        disabled={confirmingSignal === sg.id}
+                        onClick={async () => {
+                          setConfirmingSignal(sg.id)
+                          try {
+                            const r = await confirmBankSignal(shopId, sg.id)
+                            toast.success(r.status === 'posted' ? 'Đã ghi nhận tiền về' : (r.reason || 'Khoản này đã được ghi sổ'))
+                            setQrPhoneSignals((list) => list.filter((x) => x.id !== sg.id))
+                          } catch (err) {
+                            toast.error((err as Error).message)
+                          } finally {
+                            setConfirmingSignal(null)
+                          }
+                        }}
+                        className="mt-1.5 w-full rounded-lg bg-emerald-600 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                      >
+                        {confirmingSignal === sg.id ? 'Đang ghi nhận…' : 'Xác nhận đã nhận tiền'}
+                      </button>
+                    </div>
+                  ))}
                   {qrReceived > 0 && qrReceived < Number(qrRequest.amount) && (
                     <p className="rounded-lg bg-amber-50 border border-amber-100 px-3 py-1.5 text-[11px] font-medium text-amber-800">
                       Đã nhận {fmtVND(qrReceived)} / {fmtVND(Number(qrRequest.amount))}. Khách có thể chuyển tiếp phần còn lại bằng cùng mã.

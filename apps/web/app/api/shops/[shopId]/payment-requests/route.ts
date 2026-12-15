@@ -23,6 +23,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ shop
     const data = await listPaymentRequests(connector, shopId, {
       orderId: sp.get('order_id') || undefined,
       customerId: sp.get('customer_id') || undefined,
+      open: sp.get('open') === '1',
       limit: Number(sp.get('limit') || 50),
     })
     return NextResponse.json({ data })

@@ -244,7 +244,7 @@ export async function getPaymentRequest(connector: IDataConnector, shopId: strin
 export async function listPaymentRequests(
   connector: IDataConnector,
   shopId: string,
-  filter: { orderId?: string; customerId?: string; limit?: number },
+  filter: { orderId?: string; customerId?: string; open?: boolean; limit?: number },
 ) {
   const c = requireTx(connector)
   return c.withTransaction(async (tx) => {
@@ -252,6 +252,7 @@ export async function listPaymentRequests(
     let where = 'tenant_id = $1 AND branch_id = $2'
     if (filter.orderId) { params.push(filter.orderId); where += ` AND order_id = $${params.length}` }
     if (filter.customerId) { params.push(filter.customerId); where += ` AND customer_id = $${params.length}` }
+    if (filter.open) { params.push(gmt7()); where += ` AND status IN ('pending', 'partially_paid') AND expires_at > $${params.length}::timestamp` }
     params.push(Math.min(200, Math.max(1, filter.limit ?? 50)))
     return tx.query(`SELECT * FROM payment_requests WHERE ${where} ORDER BY created_at DESC LIMIT $${params.length}`, params) as Promise<PaymentRequestRow[]>
   })
@@ -314,7 +315,8 @@ export interface Allocation { order_id: string; order_no: string; applied: numbe
 export type SettleResult =
   | { kind: 'no_request' }
   | { kind: 'closed'; request: PaymentRequestRow }
-  | { kind: 'duplicate'; request: PaymentRequestRow }
+  /** Already posted: a retry of this transfer, or (twinOf) the same money reported by another source */
+  | { kind: 'duplicate'; request: PaymentRequestRow; twinOf?: string }
   | {
       kind: 'posted'
       request: PaymentRequestRow
@@ -332,6 +334,24 @@ export type SettleResult =
  * transaction: the receipt claim, the order/debt allocation, the customer balances, the fund
  * and the cashbook either all commit or all roll back.
  */
+const TWIN_SOURCES = new Set(['sepay', 'iphone'])
+const normRef = (r: string | null | undefined) => String(r || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+
+async function findTwinReceipt(tx: TransactionClient, requestId: string, transfer: IncomingTransfer, at: string) {
+  if (!TWIN_SOURCES.has(transfer.source)) return null
+  const rows = await tx.query(
+    `SELECT r.id, r.reference FROM payment_request_receipts r
+      WHERE r.tenant_id = $1 AND r.request_id = $2 AND r.source IN ('sepay', 'iphone') AND r.source <> $3
+        AND r.twin_of IS NULL AND r.amount = $4::numeric
+        AND r.created_at BETWEEN ($5::timestamp - interval '30 minutes') AND ($5::timestamp + interval '30 minutes')
+        AND NOT EXISTS (SELECT 1 FROM payment_request_receipts t WHERE t.tenant_id = r.tenant_id AND t.twin_of = r.id)
+      ORDER BY r.created_at`,
+    [tx.tenantId ?? '', requestId, transfer.source, money(transfer.amount), at],
+  )
+  const mine = normRef(transfer.reference)
+  return rows.find((r: any) => !mine || !normRef(r.reference) || normRef(r.reference) === mine) ?? null
+}
+
 export async function settlePaymentRequestTx(
   tx: TransactionClient,
   input: { shopId: string; code: string; transfer: IncomingTransfer; paidAt?: string },
@@ -347,6 +367,20 @@ export async function settlePaymentRequestTx(
   if (!req) return { kind: 'no_request' }
   if (req.status === 'cancelled') return { kind: 'closed', request: req }
   if (!(transfer.amount > 0)) return { kind: 'closed', request: req }
+
+  // Cross-source dedupe: SePay and a paired iPhone can both report the same transfer. The second
+  // report (other source, same QR, same amount, within 30 minutes, bank references not
+  // contradicting) is recorded as a twin and posts nothing.
+  const twin = await findTwinReceipt(tx, req.id, transfer, paidAt)
+  if (twin) {
+    const rows = await tx.query(
+      `INSERT INTO payment_request_receipts (tenant_id, id, branch_id, request_id, amount, applied, excess, source, reference, gateway, twin_of, created_at)
+       VALUES ($1, $2, $3, $4, $5::numeric, 0, 0, $6, $7, $8, $9, $10::timestamp)
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [tenantId, transfer.receiptId, shopId, req.id, money(transfer.amount), transfer.source, transfer.reference, transfer.gateway, twin.id, paidAt],
+    )
+    return { kind: 'duplicate', request: req, twinOf: rows.length ? twin.id : undefined }
+  }
 
   const claimed = await tx.query(
     `INSERT INTO payment_request_receipts (tenant_id, id, branch_id, request_id, amount, applied, excess, source, reference, gateway, created_at)

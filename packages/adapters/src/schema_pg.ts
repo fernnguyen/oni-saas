@@ -1045,6 +1045,7 @@ export const payment_request_receipts = pgTable('payment_request_receipts', {
   source: varchar('source', { length: 20 }).notNull(),                    // 'sepay' | 'iphone' | 'manual'
   reference: varchar('reference', { length: 255 }),
   gateway: varchar('gateway', { length: 100 }),
+  twin_of: varchar('twin_of', { length: 64 }),                           // same transfer already posted from another source
   created_at: timestamp('created_at').defaultNow(),
 }, (table) => ({
   pk: primaryKey({ columns: [table.tenant_id, table.id] }),
@@ -1110,6 +1111,9 @@ export const bank_signals = pgTable('bank_signals', {
   match_reason: varchar('match_reason', { length: 255 }),
   message: text('message'),                                                // raw text, purged after 90 days
   received_at: timestamp('received_at').notNull(),
+  receipt_id: varchar('receipt_id', { length: 64 }),                       // payment_request_receipts row once confirmed
+  resolved_by: varchar('resolved_by', { length: 255 }),
+  resolved_at: timestamp('resolved_at'),
 }, (table) => ({
   eventIdx: uniqueIndex('uq_bank_signals_event').on(table.tenant_id, table.device_id, table.event_hash),
   branchIdx: index('idx_bank_signals_branch').on(table.tenant_id, table.branch_id, table.received_at),

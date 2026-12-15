@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from 'crypto'
 import type { IDataConnector, TransactionClient } from '@oni/adapters'
 import { extractRequestCodes } from '../paymentRequests/codes'
-import { gmt7, PaymentRequestError, supportsPaymentRequests } from '../paymentRequests/service'
+import {
+  gmt7, PaymentRequestError, settlePaymentRequestTx, supportsPaymentRequests, type SettleResult,
+} from '../paymentRequests/service'
 import { accountMatches, parseBankNotice } from './parser'
 
 /**
@@ -36,7 +38,7 @@ export function shopIdFromDeviceKey(key: string): string | null {
 type TxConnector = IDataConnector & { withTransaction: NonNullable<IDataConnector['withTransaction']> }
 function requireTx(connector: IDataConnector): TxConnector {
   if (!supportsPaymentRequests(connector)) {
-    throw new PaymentRequestError(501, 'Kết nối dữ liệu hiện tại chưa hỗ trợ thiết bị báo tiền', 'unsupported_connector')
+    throw new PaymentRequestError(501, 'Kết nối dữ liệu hiện tại chưa hỗ trợ nhận biến động số dư từ iPhone', 'unsupported_connector')
   }
   return connector
 }
@@ -290,7 +292,7 @@ export async function ingestNotification(
 export async function listSignals(
   connector: IDataConnector,
   shopId: string,
-  filter: { status?: string; limit?: number } = {},
+  filter: { status?: string; requestId?: string; limit?: number } = {},
 ) {
   const c = requireTx(connector)
   return c.withTransaction(async (tx) => {
@@ -304,12 +306,13 @@ export async function listSignals(
     const params: unknown[] = [tenantId, shopId]
     let where = 's.tenant_id = $1 AND s.branch_id = $2'
     if (filter.status) { params.push(filter.status); where += ` AND s.match_status = $${params.length}` }
+    if (filter.requestId) { params.push(filter.requestId); where += ` AND s.payment_request_id = $${params.length}` }
     params.push(Math.min(200, Math.max(1, filter.limit ?? 50)))
     return tx.query(
       `SELECT s.id, s.source, s.device_id, d.name AS device_name, s.app, s.bank, s.account_tail, s.direction, s.amount,
               s.balance_after, s.content, s.bank_ref, s.occurred_at, s.parse_status, s.match_status, s.payment_request_id,
               r.code AS request_code, r.order_no AS request_order_no, r.customer_name AS request_customer_name,
-              s.match_reason, s.message, s.received_at
+              s.match_reason, s.message, s.received_at, s.receipt_id, s.resolved_by, s.resolved_at, r.kind AS request_kind
          FROM bank_signals s
          LEFT JOIN bank_notify_devices d ON d.id = s.device_id AND d.tenant_id = s.tenant_id
          LEFT JOIN payment_requests r ON r.id = s.payment_request_id AND r.tenant_id = s.tenant_id
@@ -318,5 +321,106 @@ export async function listSignals(
         LIMIT $${params.length}`,
       params,
     )
+  })
+}
+
+// ───────────────────────────── Confirm / reject (P3) ─────────────────────────────
+
+export type ConfirmOutcome =
+  | { status: 'posted'; result: Extract<SettleResult, { kind: 'posted' }> }
+  | { status: 'already_posted'; reason: string; result?: SettleResult }
+
+/**
+ * A person confirms an iPhone report: only now does money hit the ledger, through the same
+ * settlement as SePay (one transaction; receipt id IPH-<signal> so a double click posts once).
+ * `requestId` assigns an unmatched report to an open payment request by hand.
+ */
+export async function confirmSignal(
+  connector: IDataConnector,
+  input: { shopId: string; signalId: string; by: string; requestId?: string; canCollectDebt: boolean },
+): Promise<ConfirmOutcome> {
+  const c = requireTx(connector)
+  return c.withTransaction(async (tx) => {
+    const tenantId = tx.tenantId ?? ''
+    const now = gmt7()
+    const [sig] = await tx.query(
+      `SELECT *, to_char(received_at, 'YYYY-MM-DD HH24:MI:SS') AS received_text
+         FROM bank_signals WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 FOR UPDATE`,
+      [tenantId, input.shopId, input.signalId],
+    )
+    if (!sig) throw new PaymentRequestError(404, 'Không tìm thấy biến động số dư')
+    if (sig.match_status === 'confirmed' || sig.match_status === 'rejected') {
+      throw new PaymentRequestError(409, 'Tin này đã được xử lý', 'already_resolved')
+    }
+    const amount = Number(sig.amount)
+    if (sig.parse_status !== 'ok' || sig.direction !== 'in' || !(amount > 0)) {
+      throw new PaymentRequestError(422, 'Tin không có số tiền vào, không thể ghi sổ')
+    }
+    const targetId = input.requestId || sig.payment_request_id
+    if (!targetId) throw new PaymentRequestError(400, 'Chọn yêu cầu thanh toán (mã ONI…) để gán khoản tiền này')
+    const [req] = await tx.query(
+      `SELECT id, code, kind FROM payment_requests WHERE tenant_id = $1 AND branch_id = $2 AND id = $3`,
+      [tenantId, input.shopId, targetId],
+    )
+    if (!req) throw new PaymentRequestError(404, 'Không tìm thấy yêu cầu thanh toán')
+    if (req.kind === 'debt' && !input.canCollectDebt) throw new PaymentRequestError(403, 'Bạn không có quyền thu nợ')
+
+    const resolve = (reason: string, receiptId: string | null) =>
+      tx.query(
+        `UPDATE bank_signals SET match_status = 'confirmed', payment_request_id = $4, receipt_id = $5, match_reason = $6,
+                resolved_by = $7, resolved_at = $8::timestamp
+          WHERE tenant_id = $1 AND branch_id = $2 AND id = $3`,
+        [tenantId, input.shopId, sig.id, req.id, receiptId, reason, input.by, now],
+      )
+
+    // The same notice from a second paired phone, already confirmed: nothing more to post.
+    const [phoneTwin] = await tx.query(
+      `SELECT id, receipt_id FROM bank_signals
+        WHERE tenant_id = $1 AND branch_id = $2 AND id <> $3 AND match_status = 'confirmed' AND device_id <> $4
+          AND amount = $5::numeric AND COALESCE(content, '') = COALESCE($6, '')
+          AND received_at BETWEEN ($7::timestamp - interval '5 minutes') AND ($7::timestamp + interval '5 minutes')
+        LIMIT 1`,
+      [tenantId, input.shopId, sig.id, sig.device_id, String(amount), sig.content, sig.received_text],
+    )
+    if (phoneTwin) {
+      const reason = `Trùng tin ${phoneTwin.id} từ thiết bị khác, đã ghi sổ một lần`
+      await resolve(reason, phoneTwin.receipt_id)
+      return { status: 'already_posted', reason }
+    }
+
+    const receiptId = `IPH-${sig.id}`
+    const result = await settlePaymentRequestTx(tx, {
+      shopId: input.shopId,
+      code: req.code,
+      transfer: {
+        receiptId, amount, reference: sig.bank_ref || '', source: 'iphone',
+        gateway: sig.bank ? `${sig.bank} · iPhone` : 'iPhone',
+      },
+      paidAt: sig.received_text,
+    })
+    if (result.kind === 'no_request') throw new PaymentRequestError(404, 'Không tìm thấy yêu cầu thanh toán')
+    if (result.kind === 'closed') throw new PaymentRequestError(409, 'Yêu cầu thanh toán đã huỷ, không ghi sổ', 'request_closed')
+    if (result.kind === 'duplicate') {
+      const reason = result.twinOf ? `Đã ghi sổ qua SePay (${result.twinOf}), không ghi lại` : 'Khoản này đã được ghi sổ trước đó'
+      await resolve(reason, receiptId)
+      return { status: 'already_posted', reason, result }
+    }
+    await resolve(`Đã ghi sổ vào ${req.code}`, receiptId)
+    return { status: 'posted', result }
+  })
+}
+
+export async function rejectSignal(connector: IDataConnector, input: { shopId: string; signalId: string; by: string; reason?: string }) {
+  const c = requireTx(connector)
+  return c.withTransaction(async (tx) => {
+    const rows = await tx.query(
+      `UPDATE bank_signals SET match_status = 'rejected', resolved_by = $4, resolved_at = $5::timestamp,
+              match_reason = COALESCE($6, match_reason)
+        WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 AND match_status NOT IN ('confirmed', 'rejected')
+        RETURNING id`,
+      [tx.tenantId ?? '', input.shopId, input.signalId, input.by, gmt7(), input.reason ? input.reason.slice(0, 255) : null],
+    )
+    if (!rows[0]) throw new PaymentRequestError(409, 'Tin không tồn tại hoặc đã được xử lý')
+    return rows[0]
   })
 }

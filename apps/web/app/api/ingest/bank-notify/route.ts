@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
     if (out.status === 'received' && out.amount) {
       const vnd = out.amount.toLocaleString('vi-VN')
       await dispatchNotification(shop.tenant_id, shop.id, 'BANK_NOTIFY_RECEIVED', {
-        title: `📲 iPhone báo tiền về ${vnd}đ - ${shop.name}`,
+        title: `📲 Biến động số dư +${vnd}đ (iPhone) - ${shop.name}`,
         message: `${out.device_name}: ${out.match_reason || 'Chưa khớp yêu cầu thanh toán nào'}\nChờ xác nhận trên ONI (tin từ iPhone chưa được ghi sổ tự động).`,
         url: `/${shop.slug}/settings/bank-notify`,
         data: { signal_id: out.signal_id, match_status: out.match_status },
