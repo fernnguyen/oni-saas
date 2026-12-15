@@ -4,9 +4,12 @@ import { getSupabaseAdminClient } from '@/lib/server/supabaseAdmin';
 import { getConnectorForShop } from '@/lib/server/connectorFactory';
 import { invalidate } from '@/lib/server/cache';
 import { dispatchNotification } from '@/lib/server/notifications';
+import { extractRequestCodes } from '@/lib/server/paymentRequests/codes';
+import { PaymentRequestError, settlePaymentRequestTx, type SettleResult } from '@/lib/server/paymentRequests/service';
 import {
   extractOrderRef,
   parseSepayPayload,
+  sepayPaymentId,
   postSepayPaymentLegacy,
   postSepayPaymentTx,
   SepayPostError,
@@ -52,6 +55,44 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  async function afterRequestSettled(r: Extract<SettleResult, { kind: 'posted' }> & { code: string }) {
+    const t = transfer!;
+    const order = r.order;
+    if (r.request.kind === 'order' && r.orderFullyPaid && order?.metadata) {
+      try {
+        const meta = typeof order.metadata === 'string' ? JSON.parse(order.metadata) : order.metadata;
+        const resourceId = meta?.resource_id || meta?.table_id;
+        if (resourceId) {
+          await shopConnector.update('location-resources', resourceId, { status: 'available', current_order_id: undefined, session_start: undefined });
+          invalidate(shopId, 'location-resources');
+        }
+      } catch (e) {
+        console.error('[SEPAY Webhook] Failed to clear linked session resource:', e);
+      }
+    }
+    for (const key of ['orders', 'payments', 'cashbook', 'payment-funds', 'customers', 'customer-branch-stats']) invalidate(shopId, key);
+
+    const vnd = (x: number) => `${x.toLocaleString('vi-VN')}đ`;
+    const target = r.request.kind === 'order' ? `Đơn #${r.request.order_no}` : `Thu nợ ${r.request.customer_name || ''}`.trim();
+    const progress = r.request.kind === 'order'
+      ? (r.orderFullyPaid ? 'Đơn đã thanh toán đủ.' : `Đơn còn phải trả ${vnd(r.remainingDebt)}.`)
+      : (r.remainingDebt > 0 ? `Khách còn nợ ${vnd(r.remainingDebt)}.` : 'Khách đã hết nợ.');
+    const excess = r.excess > 0
+      ? `\n⚠️ Chuyển dư ${vnd(r.excess)}: ${r.excessTo === 'prepaid' ? 'đã ghi vào tài khoản trả trước của khách' : 'chưa phân bổ, cần kiểm tra'}.`
+      : '';
+    await dispatchNotification(tenantIdForNotify, shopId, 'PAYMENT_RECEIVED', {
+      title: `⚡️ Nhận chuyển khoản ${vnd(t.amount)} - ${shopNameForNotify}`,
+      message: `${target} · QR ${r.code}\nNgân hàng: ${t.gateway}\nMã GD: ${t.reference}\n${progress}${excess}`,
+      url: r.request.kind === 'order' ? `/${shopSlugForNotify}/orders?search=${r.request.order_no}` : `/${shopSlugForNotify}/debt`,
+      data: { payment_request_id: r.request.id, order_id: r.request.order_id || '', order_no: r.request.order_no || '' },
+    });
+    await writeLog('success', r.excess > 0 ? `QR ${r.code}: excess ${r.excess} -> ${r.excessTo}` : `QR ${r.code}`);
+  }
+
+  let tenantIdForNotify = '';
+  let shopNameForNotify = '';
+  let shopSlugForNotify = '';
+
   try {
     // 1. Resolve the shop by its webhook token
     const token = req.nextUrl.searchParams.get('token') || '';
@@ -90,6 +131,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Shop not found' }, { status: 404 });
     }
     const tenantId = shop.tenant_id;
+    tenantIdForNotify = tenantId;
+    shopNameForNotify = shop.name;
+    shopSlugForNotify = shop.slug;
     shopConnector = await getConnectorForShop(shopId, tenantId);
 
     if (!auth.ok) {
@@ -123,7 +167,44 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, message: 'Ignored: account does not match filter' });
     }
 
-    // 5. Resolve the order referenced in the transfer content (this branch only)
+    // 5a. Payment request QR (ONI…): order or debt, one QR may take several transfers
+    const requestCodes = extractRequestCodes(transfer.content);
+    if (requestCodes.length > 0 && typeof shopConnector.withTransaction === 'function') {
+      const t = transfer;
+      let settled: (SettleResult & { code: string }) | null = null;
+      try {
+        for (const code of requestCodes) {
+          const r: SettleResult = await shopConnector.withTransaction((tx: any) => settlePaymentRequestTx(tx, {
+            shopId,
+            code,
+            transfer: { receiptId: sepayPaymentId(t.txKey), amount: t.amount, reference: t.reference, gateway: t.gateway, source: 'sepay' },
+            paidAt: getGMT7Time(),
+          }));
+          if (r.kind !== 'no_request') { settled = { ...r, code }; break; }
+        }
+      } catch (err) {
+        if (err instanceof PaymentRequestError) {
+          await writeLog('ignored', err.message);
+          return NextResponse.json({ success: false, error: err.message }, { status: err.status });
+        }
+        throw err;
+      }
+      if (settled) {
+        resolvedOrderNo = settled.code;
+        if (settled.kind === 'duplicate') {
+          await writeLog('ignored', `Duplicate delivery for QR ${settled.code}`);
+          return NextResponse.json({ success: true, message: 'Duplicate transaction ignored', duplicate: true });
+        }
+        if (settled.kind === 'closed') {
+          await writeLog('ignored', `QR ${settled.code} was cancelled; transfer needs manual handling`);
+          return NextResponse.json({ success: true, message: 'Payment request is closed; recorded for manual review' });
+        }
+        await afterRequestSettled(settled);
+        return NextResponse.json({ success: true, message: `Payment applied to ${settled.code}`, amount: t.amount });
+      }
+    }
+
+    // 5b. Legacy: order number in the transfer content (this branch only)
     resolvedOrderNo = extractOrderRef(transfer.content);
     if (!resolvedOrderNo) {
       await writeLog('ignored', 'Could not resolve order reference from transaction content');
