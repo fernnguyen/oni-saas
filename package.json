@@ -35,7 +35,8 @@
     "mini-app:start": "pnpm --filter zalo-mini-app start",
     "mini-app:deploy": "pnpm --filter zalo-mini-app deploy",
     "oni:restore": "tsx scripts/restore.ts",
-    "release:web": "tsx scripts/release-web.ts"
+    "release:web": "tsx scripts/release-web.ts",
+    "test:sepay": "TZ=Asia/Ho_Chi_Minh TSX_TSCONFIG_PATH=apps/web/tsconfig.json node --import tsx --test --test-force-exit tests/sepay/*.test.ts"
   },
   "devDependencies": {
     "@babel/core": "^7.20.0",
