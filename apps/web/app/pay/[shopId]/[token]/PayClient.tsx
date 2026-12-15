@@ -6,6 +6,7 @@ interface PublicRequest {
   shop_name: string
   kind: 'order' | 'debt'
   code: string
+  transfer_content?: string
   order_no: string | null
   amount: number
   paid_amount: number
@@ -116,14 +117,14 @@ export default function PayClient({ shopId, token }: { shopId: string; token: st
               accountNumber={data.bank.account_number}
               accountName={data.bank.account_name}
               amount={payNow}
-              addInfo={data.code}
+              addInfo={data.transfer_content || data.code}
               template="qr_only"
               hideFooter
               className="border-none shadow-none"
             />
             <div className="mt-3">
               <CopyRow label="Số tiền" value={String(payNow)} display={vnd(payNow)} />
-              <CopyRow label="Nội dung chuyển khoản" value={data.code} />
+              <CopyRow label="Nội dung chuyển khoản" value={data.transfer_content || data.code} />
               <CopyRow label="Số tài khoản" value={data.bank.account_number} />
               <div className="flex items-center justify-between py-2 border-t border-slate-100">
                 <span className="text-xs text-slate-500">Chủ tài khoản</span>

@@ -370,6 +370,29 @@ test('auto mode posts a matched notice at once; over the limit or without a code
   assert.equal((plain as any).match_status, 'unmatched')
 })
 
+test('an order-number transfer (invoice QR) is matched like an ONI code: auto-posted, paid orders and unknown numbers wait', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-1780477646599', 90000)
+  const before = await fundBalance()
+  // The bank dropped the dash; no QR was ever opened for this order (printed invoice)
+  const out = await sendAuto(d.deviceKey, notice('90,000', 'ORD1780477646599'))
+  assert.equal((out as any).match_status, 'confirmed')
+  assert.equal(await orderPaid('ORD-1780477646599'), 90000)
+  assert.equal(await fundBalance(), before + 90000)
+  const [req] = await q(`SELECT fund_id, status FROM payment_requests WHERE tenant_id = $1 AND order_id = 'ORD-1780477646599'`, [TENANT])
+  assert.deepEqual([req.fund_id, req.status], ['PF-BND-BANK', 'paid'], 'opened on the fund the phone is bound to')
+
+  // Paid again by mistake: not posted, a person decides
+  const twice = await sendAuto(d.deviceKey, notice('90,000', 'ORD-1780477646599', 'FT999'))
+  assert.equal((twice as any).match_status, 'unmatched')
+  assert.match((twice as any).match_reason, /đã thanh toán đủ/)
+
+  const unknown = await sendAuto(d.deviceKey, notice('5,000', 'ORD-1780000009999'))
+  assert.equal((unknown as any).match_status, 'unmatched')
+  assert.match((unknown as any).match_reason, /không tìm thấy đơn/)
+})
+
 test('undo an order posting: order, fund, payments, request back; balancing cash-book entry; re-assign works', { skip }, async () => {
   await freshSlate()
   const d = await pairDevice()

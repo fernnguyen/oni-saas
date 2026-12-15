@@ -17,7 +17,7 @@ import { CustomerSearch } from './CustomerSearch'
 import { useQuery } from '@tanstack/react-query'
 import { calculateHourlyBilling, isTimeChargeProduct, isSystemTimeChargeProduct } from '@oni/core'
 import { VietQRPreview } from '@/app/components/ui/VietQRPreview'
-import { cancelPaymentRequest as cancelPaymentRequestApi, confirmBankSignal, createPaymentRequest as createPaymentRequestApi, fetchPaymentRequest, fetchRequestSignals, paymentShareUrl, type BankSignalDTO, type PaymentRequestDTO } from '@/lib/pos/paymentRequestClient'
+import { cancelPaymentRequest as cancelPaymentRequestApi, confirmBankSignal, createPaymentRequest as createPaymentRequestApi, fetchPaymentRequest, fetchRequestSignals, paymentShareUrl, transferContentOf, type BankSignalDTO, type PaymentRequestDTO } from '@/lib/pos/paymentRequestClient'
 import { useConfirm } from '@/app/components/ui/ConfirmProvider'
 import { BANKS } from '@/lib/constants/banks'
 import { Printer } from 'lucide-react'
@@ -297,7 +297,7 @@ export function CheckoutModal({
   const [pollingActive, setPollingActive] = useState(false)
   const [waitingOrderId, setWaitingOrderId] = useState<string | null>(null)
   const [waitingOrderNo, setWaitingOrderNo] = useState<string>('')
-  // Payment request (QR mã ONI…) for the order being paid by transfer; null = legacy order-number QR
+  // Payment request for the order being paid by transfer (content = order number); null = QR without a request
   const [qrRequest, setQrRequest] = useState<PaymentRequestDTO | null>(null)
   const [qrReceived, setQrReceived] = useState(0)
   // iPhone reports matched to the QR on screen (P3): shown for a one-tap confirmation
@@ -305,7 +305,7 @@ export function CheckoutModal({
   const [confirmingSignal, setConfirmingSignal] = useState<string | null>(null)
   const qrRequestRef = useRef<PaymentRequestDTO | null>(null)
   qrRequestRef.current = qrRequest
-  const transferContent = qrRequest?.code || waitingOrderNo
+  const transferContent = qrRequest ? transferContentOf(qrRequest) : waitingOrderNo
 
   const createdLocalOrderRef = useRef<any>(null)
   const createdLocalItemsRef = useRef<any>(null)

@@ -59,7 +59,9 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
 
   async function askConfirm(s: Signal, requestId?: string, note?: string) {
     const target = requestId ? (openRequestsQ.data ?? []).find((r) => r.id === requestId) : null
-    const code = target?.code ?? s.request_code
+    const code = target
+      ? (target.kind === 'order' && target.order_no ? `đơn ${target.order_no}` : target.code)
+      : (s.request_order_no ? `đơn ${s.request_order_no}` : s.request_code)
     await confirm({
       title: `Ghi sổ ${vnd(s.amount)} vào ${code}?`,
       description:
@@ -73,7 +75,7 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
 
   async function askReverse(s: Signal) {
     await confirm({
-      title: `Hoàn tác ghi sổ ${vnd(s.amount)}${s.request_code ? ` khỏi ${s.request_code}` : ''}?`,
+      title: `Hoàn tác ghi sổ ${vnd(s.amount)}${s.request_order_no ? ` khỏi đơn ${s.request_order_no}` : s.request_code ? ` khỏi ${s.request_code}` : ''}?`,
       description:
         'ONI trừ lại số đã trả của đơn / trả lại công nợ khách, trừ quỹ và lập phiếu chi cân bằng trong sổ quỹ ' +
         '(phiếu thu cũ vẫn giữ để đối chiếu). Tin quay lại hộp tin để gán đúng QR. ' +
@@ -154,8 +156,7 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
                         <span className={`inline-block rounded-full px-2 py-0.5 text-xs ring-1 ${m.cls}`}>{m.label}</span>
                         {s.request_code && (
                           <p className="mt-1 text-xs text-slate-500">
-                            {s.request_code}
-                            {s.request_order_no ? ` · ${s.request_order_no}` : ''}
+                            {s.request_order_no ? `Đơn ${s.request_order_no}` : s.request_code}
                             {s.request_customer_name ? ` · ${s.request_customer_name}` : ''}
                           </p>
                         )}
@@ -174,7 +175,7 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
                                 <option value="">{openRequestsQ.isLoading ? 'Đang tải…' : 'Chọn QR đang mở'}</option>
                                 {(openRequestsQ.data ?? []).map((r) => (
                                   <option key={r.id} value={r.id}>
-                                    {r.code} · {r.kind === 'order' ? `Đơn ${r.order_no}` : `Nợ ${r.customer_name || ''}`} · còn{' '}
+                                    {r.kind === 'order' ? `Đơn ${r.order_no}` : `${r.code} · Nợ ${r.customer_name || ''}`} · còn{' '}
                                     {vnd(Number(r.amount) - Number(r.paid_amount))}
                                   </option>
                                 ))}

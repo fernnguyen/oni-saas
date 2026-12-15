@@ -17,6 +17,12 @@ export interface PaymentRequestDTO {
   expires_at: string
 }
 
+/** What the customer transfers with: the order number for an order QR (readable on the invoice and the
+ *  bank statement), the ONI code for a debt QR. Mirrors transferContentOf on the server. */
+export function transferContentOf(r: { kind: string; code: string; order_no?: string | null }): string {
+  return r.kind === 'order' && r.order_no ? r.order_no : r.code
+}
+
 export interface FundDTO {
   id: string
   name: string

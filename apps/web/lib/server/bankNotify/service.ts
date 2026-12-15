@@ -1,8 +1,8 @@
 import { createHash, createHmac, randomBytes } from 'crypto'
 import type { IDataConnector, TransactionClient } from '@oni/adapters'
-import { extractRequestCodes } from '../paymentRequests/codes'
+import { extractOrderRefs, extractRequestCodes } from '../paymentRequests/codes'
 import {
-  gmt7, PaymentRequestError, reversePaymentReceiptTx, settlePaymentRequestTx, supportsPaymentRequests, type SettleResult,
+  findOrderRequestByRefsTx, gmt7, PaymentRequestError, reversePaymentReceiptTx, settlePaymentRequestTx, supportsPaymentRequests, type SettleResult,
 } from '../paymentRequests/service'
 import { accountMatches, parseBankNotice, redactBalance } from './parser'
 
@@ -303,6 +303,26 @@ export async function ingestNotification(
           reason = `Khớp mã ${req.code}: báo ${parsed.amount.toLocaleString('vi-VN')}đ, yêu cầu còn ${left.toLocaleString('vi-VN')}đ`
         } else {
           reason = `Có mã ${codes[0]} nhưng không có yêu cầu thanh toán còn hiệu lực`
+        }
+      } else {
+        // Order QR: the content carries the order number (ORD-…, QR-…). Same rules as an ONI code.
+        const fromRefs = extractOrderRefs(parsed.content)
+        const refs = fromRefs.length ? fromRefs : extractOrderRefs(body.message)
+        if (refs.length) {
+          const m = await findOrderRequestByRefsTx(tx, input.shopId, refs, { fundId: device.fund_id })
+          if (m.kind === 'request') {
+            matchStatus = 'suggested'
+            requestOpen = true
+            requestId = m.request.id
+            const left = Math.max(0, Number(m.request.amount) - Number(m.request.paid_amount))
+            reason = `Khớp đơn ${m.orderNo}: báo ${parsed.amount.toLocaleString('vi-VN')}đ, đơn còn ${left.toLocaleString('vi-VN')}đ`
+          } else if (m.kind === 'order_paid') {
+            reason = `Đơn ${m.orderNo} đã thanh toán đủ`
+          } else if (m.kind === 'ambiguous') {
+            reason = `Nội dung khớp nhiều đơn (${m.orderNos.slice(0, 3).join(', ')}), cần gán tay`
+          } else {
+            reason = `Có mã đơn ${refs[0]} nhưng không tìm thấy đơn trong chi nhánh`
+          }
         }
       }
       // Same money reported by another device a moment ago → do not count it twice

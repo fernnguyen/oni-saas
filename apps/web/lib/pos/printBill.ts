@@ -107,7 +107,9 @@ export async function printBill({
   }
 
   // Support both LocalOrder and Server Order structures
-  const orderNo = (order as any).order_no || (order as any).server_id || (order as any).order_id
+  // Server orders often keep the number in id (ORD-E007393D-10223) with order_no empty
+  const orderNo = (order as any).order_no || (order as any).server_id || (order as any).order_id ||
+    (!(order as any).local_id ? (order as any).id : '')
   const baseId = (order as any).local_id || ''
   const shortId = baseId.slice(-8).toUpperCase()
   const displayOrderCode = orderNo ? orderNo : `LORD-${shortId}`
@@ -147,20 +149,35 @@ export async function printBill({
   
   let qrHtml = ''
   
-  // Find bank transfer payment
+  // QR to pay what the order still owes. Invoices travel with the goods (delivery, debt), so the QR
+  // carries the order number as transfer content: SePay and the owner's iPhone match on it and post the
+  // money to the order. A fully paid order prints no QR, so nobody pays twice.
   const bankTransferPayment = (payments || []).find((p) => p.method === 'bank_transfer')
-  
+  const status = String((order as any).status || '').toLowerCase()
+  const serverDebt = (order as any).debt_amount
+  const debtFromPayments = (payments || [])
+    .filter((p) => p.method === 'debt')
+    .reduce((sum, p) => sum + Math.max(0, Number(p.amount) || 0), 0)
+  const owed = serverDebt !== undefined && serverDebt !== null && String(serverDebt) !== ''
+    ? Math.max(0, Number(serverDebt) || 0, debtFromPayments)
+    : debtFromPayments
+  const transferPending = !!bankTransferPayment && !['completed', 'paid'].includes(status)
+  const depositForQr = Number(orderMeta?.deposit_amount || 0)
+
+  let qrAmount = 0
+  if (isTemporaryReceipt) qrAmount = Math.max(0, total - depositForQr)
+  else if (owed > 0) qrAmount = owed
+  else if (transferPending) qrAmount = Number(bankTransferPayment?.amount || 0) || total
+  const transferContent = orderNo || shortId
+
   let activeBankCode = ''
   let activeBankAccountNumber = ''
   let activeBankAccountName = ''
   let activeQrTemplate = 'qr_only'
-  let qrAmount = total
 
-  if (bankTransferPayment) {
-    qrAmount = Number(bankTransferPayment.amount || 0)
-    if (qrAmount <= 0) qrAmount = total
-
-    const resolvedFundId = bankTransferPayment.fund_id || orderMeta?.fund_id
+  if (qrAmount > 0) {
+    // The QR is generated from the bank fund in the cash book; shop settings are only a fallback
+    const resolvedFundId = bankTransferPayment?.fund_id || orderMeta?.fund_id
     let fundInfo: any = null
     if (shopId) {
       try {
@@ -168,18 +185,16 @@ export async function printBill({
         if (res.ok) {
           const json = await res.json()
           const funds = json.data || []
-          if (resolvedFundId) {
-            fundInfo = funds.find((f: any) => f.id === resolvedFundId)
-          } else {
-            fundInfo = funds.find((f: any) => f.method === 'bank_transfer' && f.is_default === 'TRUE') || 
-                       funds.find((f: any) => f.method === 'bank_transfer')
+          if (resolvedFundId) fundInfo = funds.find((f: any) => f.id === resolvedFundId)
+          if (!fundInfo?.account_number) {
+            fundInfo = funds.find((f: any) => (f.method === 'bank_transfer' || f.type === 'bank') && f.is_default === 'TRUE' && f.account_number) ||
+                       funds.find((f: any) => (f.method === 'bank_transfer' || f.type === 'bank') && f.account_number)
           }
         }
       } catch (e) {
         console.error('Failed to fetch payment funds for printBill', e)
       }
     }
-
     if (fundInfo?.account_number && fundInfo?.bank_name) {
       activeBankCode = fundInfo.bank_name
       activeBankAccountNumber = fundInfo.account_number
@@ -191,15 +206,15 @@ export async function printBill({
       activeBankAccountName = currentSettings?.bank_account_name || ''
       activeQrTemplate = currentSettings?.qr_template || 'qr_only'
     }
-  } else {
-    activeBankCode = currentSettings?.bank_code || ''
-    activeBankAccountNumber = currentSettings?.bank_account_number || ''
-    activeBankAccountName = currentSettings?.bank_account_name || ''
-    activeQrTemplate = currentSettings?.qr_template || 'qr_only'
   }
 
-  if (activeBankCode && activeBankAccountNumber && activeQrTemplate) {
-    const qrUrl = `https://img.vietqr.io/image/${activeBankCode}-${activeBankAccountNumber}-${activeQrTemplate}.png?amount=${qrAmount}&addInfo=${orderNo || shortId}&accountName=${encodeURIComponent(activeBankAccountName)}`
+  const qrCaption = `<div style="margin-top: 4px; font-size: 12px; line-height: 1.4;">
+          <p>${isBilingual ? 'Nội dung CK / Transfer note' : 'Nội dung CK'}: <b>${transferContent}</b></p>
+          <p>${isBilingual ? 'Số tiền / Amount' : 'Số tiền'}: <b>${fmtVND(qrAmount)}</b>${!isTemporaryReceipt && owed > 0 ? (isBilingual ? ' (còn nợ lúc in / due at print time)' : ' (còn nợ lúc in)') : ''}</p>
+        </div>`
+
+  if (qrAmount > 0 && activeBankCode && activeBankAccountNumber && activeQrTemplate) {
+    const qrUrl = `https://img.vietqr.io/image/${activeBankCode}-${activeBankAccountNumber}-${activeQrTemplate}.png?amount=${qrAmount}&addInfo=${encodeURIComponent(transferContent)}&accountName=${encodeURIComponent(activeBankAccountName)}`
     
     if (activeQrTemplate === 'qr_only') {
       const bank = BANKS.find(b => b.code.toUpperCase() === activeBankCode.toUpperCase() || b.shortName.toUpperCase() === activeBankCode.toUpperCase())
@@ -214,12 +229,14 @@ export async function printBill({
           <p>STK: ${activeBankAccountNumber}</p>
           <p style="font-weight:bold; text-transform:uppercase;">${activeBankAccountName}</p>
         </div>
+        ${qrCaption}
       </div>`
     } else {
       qrHtml = `<div class="sep"></div>
       <div style="text-align:center; margin-top: 10px;">
         <p style="font-weight:bold; margin-bottom: 4px;">${isBilingual ? 'Quét QR để thanh toán / Scan to pay' : 'Quét QR để thanh toán'}</p>
         <img src="${qrUrl}" style="width: 100%; max-width: 160px; margin: 0 auto;" />
+        ${qrCaption}
       </div>`
     }
   }

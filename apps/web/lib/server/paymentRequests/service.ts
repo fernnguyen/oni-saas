@@ -1,5 +1,5 @@
 import type { IDataConnector, TransactionClient } from '@oni/adapters'
-import { generateRequestCode, generateShareToken } from './codes'
+import { generateRequestCode, generateShareToken, normalizeOrderRef, orderNoVariants, transferContentOf } from './codes'
 
 /**
  * Payment requests ("Yêu cầu thanh toán"): the QR a cashier sends for an order or for a
@@ -16,6 +16,8 @@ import { generateRequestCode, generateShareToken } from './codes'
 
 export const RETAIL_CUSTOMER_ID = 'C-DEFAULT-RETAIL'
 const ORDER_TTL_HOURS = 24
+/** A QR printed on an invoice travels with the parcel: it must still work days later */
+export const INVOICE_TTL_HOURS = 24 * 30
 const DEBT_TTL_HOURS = 24 * 7
 
 export class PaymentRequestError extends Error {
@@ -136,6 +138,8 @@ export interface CreateInput {
   fundId?: string
   createdBy?: string
   note?: string
+  /** Validity; default 24h for an order QR, 7 days for a debt QR. Reusing a live QR extends it to at least this. */
+  ttlHours?: number
 }
 
 export interface CreatedRequest {
@@ -146,9 +150,16 @@ export interface CreatedRequest {
 
 export async function createPaymentRequest(connector: IDataConnector, input: CreateInput): Promise<CreatedRequest> {
   const c = requireTx(connector)
-  const now = gmt7()
+  return c.withTransaction((tx) => createPaymentRequestTx(tx, input))
+}
 
-  return c.withTransaction(async (tx) => {
+export async function createPaymentRequestTx(tx: TransactionClient, input: CreateInput): Promise<CreatedRequest> {
+  const now = gmt7()
+  const ttlHours = input.ttlHours && input.ttlHours > 0
+    ? Math.min(input.ttlHours, INVOICE_TTL_HOURS)
+    : (input.kind === 'order' ? ORDER_TTL_HOURS : DEBT_TTL_HOURS)
+  const expires = gmt7(new Date(Date.now() + ttlHours * 3600 * 1000))
+  {
     const tenantId = tx.tenantId ?? ''
     let amount = input.amount !== undefined ? n(input.amount) : NaN
     let orderId: string | null = null
@@ -185,7 +196,15 @@ export async function createPaymentRequest(connector: IDataConnector, input: Cre
           ORDER BY created_at DESC LIMIT 1`,
         [tenantId, input.shopId, orderId, now, money(amount), input.fundId || null],
       )
-      if (live) return { request: live, fund: await loadFund(tx, input.shopId, live.fund_id), reused: true }
+      if (live) {
+        // Printing it on an invoice later must not leave the old, shorter expiry
+        const [kept] = await tx.query(
+          `UPDATE payment_requests SET expires_at = GREATEST(expires_at, $3::timestamp), updated_at = $4::timestamp
+            WHERE tenant_id = $1 AND id = $2 RETURNING *`,
+          [tenantId, live.id, expires, now],
+        )
+        return { request: kept || live, fund: await loadFund(tx, input.shopId, live.fund_id), reused: true }
+      }
     } else if (input.kind === 'debt') {
       if (!input.customerId || !isRealCustomer(input.customerId)) throw new PaymentRequestError(400, 'Thiếu khách hàng cần thu nợ')
       const info = await customerDebt(tx, input.shopId, input.customerId)
@@ -204,7 +223,6 @@ export async function createPaymentRequest(connector: IDataConnector, input: Cre
       throw new PaymentRequestError(409, 'Chưa cấu hình tài khoản ngân hàng nhận tiền (Quỹ ngân hàng có số tài khoản)', 'no_bank_fund')
     }
 
-    const expires = gmt7(new Date(Date.now() + (input.kind === 'order' ? ORDER_TTL_HOURS : DEBT_TTL_HOURS) * 3600 * 1000))
     for (let attempt = 0; attempt < 5; attempt++) {
       const id = `PRQ-${generateShareToken().slice(0, 16)}`
       const code = generateRequestCode()
@@ -221,7 +239,70 @@ export async function createPaymentRequest(connector: IDataConnector, input: Cre
       if (rows[0]) return { request: rows[0], fund, reused: false }
     }
     throw new PaymentRequestError(500, 'Không tạo được mã thanh toán, vui lòng thử lại')
-  })
+  }
+}
+
+export type OrderRefMatch =
+  | { kind: 'request'; request: PaymentRequestRow; orderNo: string; created: boolean }
+  | { kind: 'order_paid'; orderNo: string }
+  | { kind: 'ambiguous'; orderNos: string[] }
+  | { kind: 'none' }
+
+/**
+ * An order number read from a transfer content → the order's live QR in this branch. When the order
+ * still owes money but has no live QR (an old invoice, an expired QR) and `create` is given, one is
+ * opened for what is owed, so the transfer goes through the same ledger path as any QR.
+ */
+export async function findOrderRequestByRefsTx(
+  tx: TransactionClient,
+  shopId: string,
+  refs: string[],
+  create?: { fundId?: string | null; createdBy?: string },
+): Promise<OrderRefMatch> {
+  if (!refs.length) return { kind: 'none' }
+  const tenantId = tx.tenantId ?? ''
+  const normalized = [...new Set(refs.map(normalizeOrderRef))]
+  const variants = [...new Set(normalized.flatMap(orderNoVariants))]
+  const notVoid = `AND COALESCE(status, '') NOT IN ('cancelled', 'failed', 'refunded')`
+  // Exact spellings first (indexed); then any dash layout (ORD-E007393D-10223 paid as ORDE007393D10223)
+  let orders = await tx.query(
+    `SELECT id, order_no, total_amount, paid_amount FROM orders
+      WHERE tenant_id = $1 AND branch_id = $2 AND (order_no = ANY($3::varchar[]) OR id = ANY($3::varchar[])) ${notVoid}`,
+    [tenantId, shopId, variants],
+  )
+  if (!orders.length) {
+    orders = await tx.query(
+      `SELECT id, order_no, total_amount, paid_amount FROM orders
+        WHERE tenant_id = $1 AND branch_id = $2 ${notVoid}
+          AND regexp_replace(upper(COALESCE(NULLIF(order_no, ''), id)), '[^A-Z0-9]', '', 'g') = ANY($3::varchar[])`,
+      [tenantId, shopId, normalized],
+    )
+  }
+  if (!orders.length) return { kind: 'none' }
+  if (orders.length > 1) return { kind: 'ambiguous', orderNos: orders.map((o: any) => o.order_no || o.id) }
+  const order = orders[0]
+  const orderNo = order.order_no || order.id
+  const [live] = await tx.query(
+    `SELECT * FROM payment_requests
+      WHERE tenant_id = $1 AND branch_id = $2 AND kind = 'order' AND order_id = $3
+        AND status IN ('pending', 'partially_paid') AND expires_at > $4::timestamp
+      ORDER BY created_at DESC LIMIT 1`,
+    [tenantId, shopId, order.id, gmt7()],
+  )
+  if (live) return { kind: 'request', request: live, orderNo, created: false }
+  if (n(order.total_amount) - n(order.paid_amount) <= 0) return { kind: 'order_paid', orderNo }
+  if (!create) return { kind: 'none' }
+  try {
+    const made = await createPaymentRequestTx(tx, {
+      shopId, kind: 'order', orderId: order.id, fundId: create.fundId || undefined, createdBy: create.createdBy,
+      note: 'Mở tự động khi nhận chuyển khoản theo mã đơn',
+    })
+    return { kind: 'request', request: made.request, orderNo, created: true }
+  } catch (e) {
+    // No bank fund to attach the QR to: the caller falls back to posting on the order itself
+    if (e instanceof PaymentRequestError && e.code === 'no_bank_fund') return { kind: 'none' }
+    throw e
+  }
 }
 
 export async function getPaymentRequest(connector: IDataConnector, shopId: string, id: string) {
@@ -288,6 +369,7 @@ export async function getPublicPaymentRequest(connector: IDataConnector, shopId:
     return {
       kind: r.kind as 'order' | 'debt',
       code: r.code as string,
+      transfer_content: transferContentOf(r),
       order_no: r.kind === 'order' ? (r.order_no as string) : null,
       amount,
       paid_amount: paid,

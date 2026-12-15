@@ -33,3 +33,53 @@ export function extractRequestCodes(content: string): string[] {
 export function isValidShareToken(token: string): boolean {
   return /^[A-Za-z0-9_-]{32}$/.test(token)
 }
+
+// ───────────────────────────── Order numbers in transfer contents ─────────────────────────────
+// An order QR carries the order number itself (ORD-1780477646599, QR-707349223) so the shop can read
+// it on the invoice, the bank statement and the cash book alike. Banks drop the dash or change case,
+// so refs are compared in a normalised form: upper case, letters and digits only.
+
+/**
+ * ORD-…: letter/digit groups joined by - or _ (ORD-E007393D-10223, ORD-1780477646599).
+ * QR-…: digits only, so "SEVQR" or "VIETQR" never match.
+ */
+const ORDER_REF_RE = /(ORD)[-_ ]?([A-Z0-9]+(?:[-_][A-Z0-9]+)*)|(?<![A-Z0-9])(QR)[-_ ]?([0-9]{6,20})(?![0-9])/g
+
+export function normalizeOrderRef(orderNo: string): string {
+  return String(orderNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
+
+/**
+ * Candidate order numbers in a transfer content, normalised (letters and digits only): the bank may
+ * keep, drop or move the dashes and glue the next word on, so every growing prefix of the dash-separated
+ * groups is a candidate ("ORD-E007393D-10223-CHUYEN" → ORDE007393D, ORDE007393D10223, …). The database
+ * decides which one is a real order.
+ */
+export function extractOrderRefs(content: string): string[] {
+  const text = String(content || '').toUpperCase()
+  const found = new Set<string>()
+  for (const m of text.matchAll(ORDER_REF_RE)) {
+    if (m[3]) { found.add(m[3] + m[4]); continue }
+    let body = ''
+    for (const group of m[2].split(/[-_]/)) {
+      body += group
+      if (body.length >= 4 && body.length <= 32) found.add(m[1] + body)
+      // Glued words: "ORD1780477646599THANHTOAN" → also without the trailing word
+      const unglued = body.replace(/(\d)[A-Z]{3,}$/, '$1')
+      if (unglued !== body && unglued.length >= 4) found.add(m[1] + unglued)
+    }
+  }
+  return [...found]
+}
+
+/** Stored spellings a normalised ref can come from, for an index lookup: ORD1780… ← ORD-1780…, ORD_1780… */
+export function orderNoVariants(ref: string): string[] {
+  const m = normalizeOrderRef(ref).match(/^(ORD|QR)(.+)$/)
+  if (!m) return [ref]
+  return [`${m[1]}-${m[2]}`, `${m[1]}${m[2]}`, `${m[1]}_${m[2]}`]
+}
+
+/** What the customer types / the QR carries: the order number for an order QR, the ONI code otherwise. */
+export function transferContentOf(r: { kind: string; code: string; order_no?: string | null }): string {
+  return r.kind === 'order' && r.order_no ? r.order_no : r.code
+}
