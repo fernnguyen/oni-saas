@@ -286,7 +286,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
             <Smartphone className="h-5 w-5 text-orange-500" /> Thông báo giao dịch
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            iPhone của chủ shop chuyển tiếp thông báo giao dịch ngân hàng về {shopName} qua Phím tắt ONI.
+            iPhone của chủ shop chuyển tiếp thông báo chuyển khoản ngân hàng về {shopName} qua Phím tắt ONI.
           </p>
         </div>
         {isOwner && (

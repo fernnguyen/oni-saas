@@ -1793,7 +1793,7 @@ export function ShopSettingsForm({
               <Section
                 id="bank-notify"
                 title="Thông báo giao dịch từ iPhone"
-                description="Không dùng SePay? iPhone của chủ shop chuyển thông báo giao dịch ngân hàng về ONI để tự gạch nợ đơn và công nợ khách"
+                description="Không dùng SePay? iPhone của chủ shop chuyển tiếp thông báo chuyển khoản ngân hàng về ONI để tự gạch nợ đơn và công nợ khách"
               >
                 <a
                   href={`/${shop.slug}/settings/bank-notify`}

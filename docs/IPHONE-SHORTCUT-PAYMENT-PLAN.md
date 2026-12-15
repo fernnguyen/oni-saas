@@ -5,7 +5,7 @@
 
 ## 1. Mục tiêu và phạm vi
 
-Chủ shop không dùng SePay vẫn có thể tự động **gạch nợ đơn hàng** và **thu nợ khách** từ thông báo giao dịch ngân hàng
+Chủ shop không dùng SePay vẫn có thể tự động **gạch nợ đơn hàng** và **thu nợ khách** từ thông báo chuyển khoản ngân hàng
 trên iPhone của mình. iOS (bản mới) có tự động hóa **"Khi tôi nhận được thông báo từ [ứng dụng]"**. Phím tắt
 gửi nội dung thông báo của app ngân hàng (TPBank Mobile, VCB Digibank, MB Bank…) lên Oni.
 
