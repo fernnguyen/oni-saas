@@ -239,16 +239,24 @@ Thứ tự khớp:
 3. Không có mã: gợi ý theo **số tiền khớp đúng** với các yêu cầu `pending` tạo trong 30 phút gần nhất. Chỉ
    gợi ý, **không bao giờ** tự áp dụng.
 
-Tự áp dụng (`auto_applied`) **chỉ khi tất cả** điều kiện sau đúng, các trường hợp còn lại là `suggested`:
-- Chủ shop đã bật *"Tự gạch nợ từ iPhone"* (mặc định **TẮT**).
-- Khớp theo mã yêu cầu thanh toán (1) và **số tiền = đúng `amount`** của yêu cầu.
-- `account_tail` khớp quỹ của yêu cầu và quỹ đã gắn với máy. Máy đã hoạt động ít nhất 24 giờ và không bị tạm khóa.
-- Số tiền ≤ ngưỡng chủ shop đặt (mặc định 2.000.000đ). Tổng tự áp dụng trong ngày của máy ≤ ngưỡng ngày
-  (mặc định 20.000.000đ).
-- Yêu cầu chưa được trả bởi nguồn khác (SePay, tiền mặt) và không có tín hiệu nào khác cho cùng mã trong 10 phút.
+**Đã chốt (P3b, 2026-12-15):** chủ shop chọn một trong hai chế độ ở *Cài đặt › Thông báo giao dịch*,
+lưu trong `shop_settings.bank_notify_auto_post` / `bank_notify_auto_max_amount` (Supabase, không thêm bảng):
 
-Thiếu hoặc thừa tiền luôn ở mức `suggested`, thu ngân chọn: *ghi nhận một phần*, *dư vào trả trước*, hoặc *từ chối*.
-Thu nợ (`kind=debt`) cũng theo chính sách này, ngưỡng riêng (mặc định thấp hơn).
+- **Tự ghi sổ** (mặc định BẬT, ngưỡng 10.000.000đ/giao dịch). Tin được ghi sổ ngay (`resolved_by='auto'`) khi
+  *tất cả* đúng: khớp đúng **một** mã `ONI…`, QR còn hạn và đang mở, tin có đuôi tài khoản (đã khớp quỹ gắn với máy
+  ở bước nhận), không bị đánh `possible_duplicate`, số tiền ≤ ngưỡng. Thiếu/thừa vẫn được ghi (thiếu → còn nợ,
+  thừa → trả trước) như khi thu ngân bấm Xác nhận. Còn lại → `suggested`, chờ xác nhận.
+- **Duyệt tay**: mọi tin chờ người bấm *Xác nhận* (hộp tin hoặc màn QR của POS), luôn có modal xác nhận.
+
+Lý do mặc định bật: iPhone là của chủ shop và đã kết nối bằng QR một lần; rủi ro còn lại (§10) được giới hạn bởi
+ngưỡng, điều kiện khớp mã và **Hoàn tác**.
+
+**Hoàn tác** (`reversePaymentReceiptTx`): mỗi lần ghi sổ lưu nhật ký tác động vào cột JSON
+`payment_request_receipts.effects` (bảng có sẵn). Hoàn tác trừ lại `paid_amount`/trả lại `debt_amount` của đơn
+(khôi phục trạng thái và phương thức thanh toán nếu chưa ai sửa), trả lại công nợ / trừ trả trước của khách, xoá
+dòng `payments` đã tạo, trừ quỹ và lập **phiếu chi cân bằng** `CB-REV-…` (phiếu thu cũ giữ nguyên để đối chiếu).
+Tin quay về `unmatched` để gán lại. Từ chối khi: SePay cũng đã ghi khoản này, tiền trả trước đã được dùng, hoặc
+khoản ghi sổ trước khi có nhật ký. Bàn/phòng đã trả không tự mở lại.
 
 ### 7.4 Chống trùng giữa các nguồn
 - Trong cùng máy: `UNIQUE(device_id, event_hash)`.
@@ -303,8 +311,8 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
 | P0 | PR #16 webhook SePay | ✅ đã mở PR |
 | P1 ✅ | `payment_requests` + QR theo mã `ONI…` ở CheckoutModal và công nợ khách, trang `/pay/{token}` gửi khách. SePay khớp theo mã mới | Luồng tạo đơn → gửi QR chạy được với SePay |
 | P2 ✅ | Kết nối iPhone, `POST /api/ingest/bank-notify`, parser lấy từ pay-personal (MIT, `bankNotify/vendor/payPersonal`, kiểm bằng 176 tin mẫu của họ), `bank_signals`, hộp tin | Chủ shop thấy tiền về trong Oni |
-| P3 ✅ | Gợi ý trên màn QR của POS + nút Xác nhận; hộp tin: Xác nhận / Gán QR / Bỏ qua; ghi sổ qua `settlePaymentRequestTx` (chung với SePay); SePay và iPhone cùng báo một khoản chỉ ghi một lần (`twin_of`). Chưa có: hoàn tác | Thu ngân gạch nợ 1 chạm |
-| P4 | Tự áp dụng có điều kiện (§7.3), cảnh báo bất thường, báo cáo đối soát | Đơn nhỏ tự cập nhật |
+| P3 ✅ | Gợi ý trên màn QR của POS + nút Xác nhận; hộp tin: Xác nhận / Gán QR / Bỏ qua; ghi sổ qua `settlePaymentRequestTx` (chung với SePay); SePay và iPhone cùng báo một khoản chỉ ghi một lần (`twin_of`). Tự ghi sổ (bật/tắt, ngưỡng) và Hoàn tác (§7.3) | Tiền về đúng mã là xong, nhầm thì hoàn tác |
+| P4 | Cảnh báo bất thường, tự khoá máy gửi tin lạ, giới hạn thử khoá sai theo IP, báo cáo đối soát | Giảm rủi ro khi máy bị lạm dụng |
 | P5 | SePay ghi vào `bank_signals`, chống trùng chéo nguồn | Một hộp tin cho mọi nguồn |
 
 ## 12. Kiểm thử

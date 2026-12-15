@@ -2647,18 +2647,24 @@ export function CheckoutModal({
                       <button
                         type="button"
                         disabled={confirmingSignal === sg.id}
-                        onClick={async () => {
-                          setConfirmingSignal(sg.id)
-                          try {
-                            const r = await confirmBankSignal(shopId, sg.id)
-                            toast.success(r.status === 'posted' ? 'Đã ghi nhận tiền về' : (r.reason || 'Khoản này đã được ghi sổ'))
-                            setQrPhoneSignals((list) => list.filter((x) => x.id !== sg.id))
-                          } catch (err) {
-                            toast.error((err as Error).message)
-                          } finally {
-                            setConfirmingSignal(null)
-                          }
-                        }}
+                        onClick={() => confirm({
+                          title: `Xác nhận đã nhận ${fmtVND(Number(sg.amount) || 0)}?`,
+                          description: 'Tiền sẽ được ghi vào đơn và quỹ ngay. Nếu nhầm, quản lý có thể Hoàn tác trong Cài đặt › Thông báo giao dịch.',
+                          confirmLabel: 'Xác nhận',
+                          variant: 'success',
+                          onConfirm: async () => {
+                            setConfirmingSignal(sg.id)
+                            try {
+                              const r = await confirmBankSignal(shopId, sg.id)
+                              toast.success(r.status === 'posted' ? 'Đã ghi nhận tiền về' : (r.reason || 'Khoản này đã được ghi sổ'))
+                              setQrPhoneSignals((list) => list.filter((x) => x.id !== sg.id))
+                            } catch (err) {
+                              toast.error((err as Error).message)
+                            } finally {
+                              setConfirmingSignal(null)
+                            }
+                          },
+                        })}
                         className="mt-1.5 w-full rounded-lg bg-emerald-600 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
                       >
                         {confirmingSignal === sg.id ? 'Đang ghi nhận…' : 'Xác nhận đã nhận tiền'}

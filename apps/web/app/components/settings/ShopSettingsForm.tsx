@@ -1789,6 +1789,21 @@ export function ShopSettingsForm({
                 )}
               </Section>
 
+              {/* Section: iPhone transaction notices (alternative to SePay) */}
+              <Section
+                id="bank-notify"
+                title="Thông báo giao dịch từ iPhone"
+                description="Không dùng SePay? iPhone của chủ shop chuyển thông báo giao dịch ngân hàng về ONI để tự gạch nợ đơn và công nợ khách"
+              >
+                <a
+                  href={`/${shop.slug}/settings/bank-notify`}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm hover:border-orange-300 hover:bg-orange-50/40 transition-colors"
+                >
+                  <span className="text-slate-700">Kết nối iPhone, bật/tắt tự ghi sổ, xem và xử lý các giao dịch đã nhận</span>
+                  <span className="shrink-0 font-semibold text-orange-600">Mở cài đặt →</span>
+                </a>
+              </Section>
+
               {/* Section: Webhook SEPay */}
               <Section
                 id="sepay-config"

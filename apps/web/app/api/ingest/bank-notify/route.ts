@@ -5,6 +5,8 @@ import { getConnectorForShop } from '@/lib/server/connectorFactory'
 import { dispatchNotification } from '@/lib/server/notifications'
 import { ingestNotification, shopIdFromDeviceKey, validateIngestBody } from '@/lib/server/bankNotify/service'
 import { supportsPaymentRequests } from '@/lib/server/paymentRequests/service'
+import { applySettlementEffects } from '@/lib/server/paymentRequests/effects'
+import { getBankNotifySettings } from '@/lib/server/bankNotify/settings'
 
 const MAX_BODY_BYTES = 8 * 1024
 const json = (body: unknown, status: number) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
@@ -18,9 +20,9 @@ function deviceKeyFrom(req: NextRequest): string {
 }
 
 /**
- * Bank balance-change notifications forwarded by a paired iPhone Shortcut.
- * The report is self-declared evidence: it lands in the inbox (bank_signals) and, when it
- * carries a live ONI code, is suggested against that payment request. Nothing is posted here.
+ * Bank transaction notices forwarded by the owner's paired iPhone Shortcut. A notice lands in the
+ * inbox (bank_signals). When it names exactly one open ONI QR and auto-posting is on (shop_settings,
+ * default on, up to a per-transfer limit) it is posted at once; otherwise a person confirms it.
  * Neither the key nor the message is ever logged.
  */
 export async function POST(req: NextRequest) {
@@ -42,20 +44,25 @@ export async function POST(req: NextRequest) {
     const connector = await getConnectorForShop(shop.id, shop.tenant_id)
     if (!supportsPaymentRequests(connector)) return unauthorized()
 
-    const out = await ingestNotification(connector, { shopId: shop.id, deviceKey: key, body: body.value })
+    const settings = await getBankNotifySettings(shop.id)
+    const out = await ingestNotification(connector, { shopId: shop.id, deviceKey: key, body: body.value, settings })
 
+    if (out.status === 'received' && out.posted) await applySettlementEffects(connector, shop.id, out.posted)
     if (out.status === 'received' && out.amount) {
       const vnd = out.amount.toLocaleString('vi-VN')
       await dispatchNotification(shop.tenant_id, shop.id, 'BANK_NOTIFY_RECEIVED', {
         title: `📲 Giao dịch +${vnd}đ (iPhone) - ${shop.name}`,
-        message: `${out.device_name}: ${out.match_reason || 'Chưa khớp yêu cầu thanh toán nào'}\nChờ xác nhận trên ONI (tin từ iPhone chưa được ghi sổ tự động).`,
+        message: out.posted
+          ? `${out.device_name}: ${out.match_reason}. Có thể hoàn tác trong Cài đặt › Thông báo giao dịch nếu nhầm.`
+          : `${out.device_name}: ${out.match_reason || 'Chưa khớp yêu cầu thanh toán nào'}\nChờ xác nhận trên ONI.`,
         url: `/${shop.slug}/settings/bank-notify`,
         data: { signal_id: out.signal_id, match_status: out.match_status },
       })
     }
 
     const { http, ...rest } = out
-    return json(rest, http)
+    const { posted: _posted, ...visible } = rest as typeof rest & { posted?: unknown }
+    return json(visible, http)
   } catch (e) {
     console.error('[bank-notify ingest] failed:', (e as Error)?.message)
     return json({ status: 'error', error: 'Lỗi máy chủ' }, 500)

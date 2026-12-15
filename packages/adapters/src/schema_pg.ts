@@ -1046,6 +1046,10 @@ export const payment_request_receipts = pgTable('payment_request_receipts', {
   reference: varchar('reference', { length: 255 }),
   gateway: varchar('gateway', { length: 100 }),
   twin_of: varchar('twin_of', { length: 64 }),                           // same transfer already posted from another source
+  effects: text('effects'),                                               // JSON journal of what the posting changed (for undo)
+  reversed_at: timestamp('reversed_at'),
+  reversed_by: varchar('reversed_by', { length: 255 }),
+  reversal_note: varchar('reversal_note', { length: 255 }),
   created_at: timestamp('created_at').defaultNow(),
 }, (table) => ({
   pk: primaryKey({ columns: [table.tenant_id, table.id] }),

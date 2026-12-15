@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes } from 'crypto'
 import type { IDataConnector, TransactionClient } from '@oni/adapters'
 import { extractRequestCodes } from '../paymentRequests/codes'
 import {
-  gmt7, PaymentRequestError, settlePaymentRequestTx, supportsPaymentRequests, type SettleResult,
+  gmt7, PaymentRequestError, reversePaymentReceiptTx, settlePaymentRequestTx, supportsPaymentRequests, type SettleResult,
 } from '../paymentRequests/service'
 import { accountMatches, parseBankNotice, redactBalance } from './parser'
 
@@ -156,7 +156,11 @@ export interface IngestBody {
 }
 
 export type IngestOutcome =
-  | { http: 202; status: 'received'; signal_id: string; match_status: string; amount: number | null; match_reason: string | null; device_name: string }
+  | {
+      http: 202; status: 'received'; signal_id: string; match_status: string; amount: number | null; match_reason: string | null; device_name: string
+      /** Set when the notice was posted straight to the ledger (auto mode) */
+      posted?: Extract<SettleResult, { kind: 'posted' }>
+    }
   | { http: 202; status: 'duplicate' | 'ignored'; reason?: string }
   | { http: 400 | 401 | 409 | 422 | 429; status: 'error'; error: string }
 
@@ -182,7 +186,7 @@ const UNAUTHORIZED: IngestOutcome = { http: 401, status: 'error', error: 'Unauth
 
 export async function ingestNotification(
   connector: IDataConnector,
-  input: { shopId: string; deviceKey: string; body: IngestBody },
+  input: { shopId: string; deviceKey: string; body: IngestBody; settings?: BankNotifySettings },
 ): Promise<IngestOutcome> {
   const c = requireTx(connector)
   const keyHash = sha256(input.deviceKey)
@@ -235,19 +239,21 @@ export async function ingestNotification(
     // Match: a live payment request whose ONI code is in the content → suggestion (P3 confirms)
     let matchStatus = 'unmatched'
     let requestId: string | null = null
+    let requestOpen = false
     let reason: string | null = parsed.ok ? null : `Không đọc được tin (${parsed.reason})`
     if (parsed.ok) {
       const fromContent = extractRequestCodes(parsed.content)
       const codes = fromContent.length ? fromContent : extractRequestCodes(body.message)
       if (codes.length) {
         const [req] = await tx.query(
-          `SELECT id, code, amount, paid_amount, status FROM payment_requests
+          `SELECT id, code, amount, paid_amount, status, (expires_at > $4::timestamp) AS live FROM payment_requests
             WHERE tenant_id = $1 AND branch_id = $2 AND code = ANY($3::varchar[]) AND status <> 'cancelled'
             ORDER BY created_at DESC LIMIT 1`,
-          [tenantId, input.shopId, codes],
+          [tenantId, input.shopId, codes, now],
         )
         if (req) {
           matchStatus = 'suggested'
+          requestOpen = !!req.live && (req.status === 'pending' || req.status === 'partially_paid') && codes.length === 1
           requestId = req.id
           const left = Math.max(0, Number(req.amount) - Number(req.paid_amount))
           reason = `Khớp mã ${req.code}: báo ${parsed.amount.toLocaleString('vi-VN')}đ, yêu cầu còn ${left.toLocaleString('vi-VN')}đ`
@@ -290,6 +296,26 @@ export async function ingestNotification(
       return prev?.payload_hash === payloadHash
         ? { http: 202, status: 'duplicate' }
         : { http: 409, status: 'error', error: 'event_id đã dùng cho một tin khác' }
+    }
+    // Auto mode: a notice from the owner's paired phone that names exactly one open QR, on the bound
+    // account, under the per-transfer limit, is posted at once (same path as a person confirming).
+    if (parsed.ok && matchStatus === 'suggested' && requestOpen && parsed.accountTail && requestId) {
+      // No settings passed → manual (the ingest route always passes the shop's settings)
+      const settings = input.settings ?? { auto_post: false, auto_max_amount: 0 }
+      if (settings.auto_post && parsed.amount <= settings.auto_max_amount) {
+        const out = await confirmSignalTx(tx, {
+          shopId: input.shopId, signalId, by: AUTO_ACTOR, canCollectDebt: true,
+        })
+        return {
+          http: 202, status: 'received', signal_id: signalId, match_status: 'confirmed',
+          amount: parsed.amount, match_reason: out.status === 'posted' ? `Tự ghi sổ vào ${out.code}` : out.reason,
+          device_name: device.name, posted: out.status === 'posted' ? out.result : undefined,
+        }
+      }
+      if (settings.auto_post) reason = `${reason}. Vượt ngưỡng tự ghi sổ ${settings.auto_max_amount.toLocaleString('vi-VN')}đ, cần xác nhận`
+    }
+    if (reason !== null) {
+      await tx.query(`UPDATE bank_signals SET match_reason = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, signalId, reason])
     }
     return {
       http: 202, status: 'received', signal_id: signalId, match_status: matchStatus,
@@ -335,9 +361,11 @@ export async function listSignals(
 
 // ───────────────────────────── Confirm / reject (P3) ─────────────────────────────
 
+export const AUTO_ACTOR = 'auto'
+
 export type ConfirmOutcome =
-  | { status: 'posted'; result: Extract<SettleResult, { kind: 'posted' }> }
-  | { status: 'already_posted'; reason: string; result?: SettleResult }
+  | { status: 'posted'; code: string; result: Extract<SettleResult, { kind: 'posted' }> }
+  | { status: 'already_posted'; code: string; reason: string; result?: SettleResult }
 
 /**
  * A person confirms an iPhone report: only now does money hit the ledger, through the same
@@ -348,8 +376,14 @@ export async function confirmSignal(
   connector: IDataConnector,
   input: { shopId: string; signalId: string; by: string; requestId?: string; canCollectDebt: boolean },
 ): Promise<ConfirmOutcome> {
-  const c = requireTx(connector)
-  return c.withTransaction(async (tx) => {
+  return requireTx(connector).withTransaction((tx) => confirmSignalTx(tx, input))
+}
+
+export async function confirmSignalTx(
+  tx: TransactionClient,
+  input: { shopId: string; signalId: string; by: string; requestId?: string; canCollectDebt: boolean },
+): Promise<ConfirmOutcome> {
+  {
     const tenantId = tx.tenantId ?? ''
     const now = gmt7()
     const [sig] = await tx.query(
@@ -394,10 +428,16 @@ export async function confirmSignal(
     if (phoneTwin) {
       const reason = `Trùng tin ${phoneTwin.id} từ thiết bị khác, đã ghi sổ một lần`
       await resolve(reason, phoneTwin.receipt_id)
-      return { status: 'already_posted', reason }
+      return { status: 'already_posted', code: req.code, reason }
     }
 
-    const receiptId = `IPH-${sig.id}`
+    // One receipt per confirmation; after an undo the same notice gets a fresh one (IPH-<id>-2, …)
+    const base = `IPH-${sig.id}`
+    const [prior] = await tx.query(
+      `SELECT count(*)::int AS n FROM payment_request_receipts WHERE tenant_id = $1 AND (id = $2 OR id LIKE $2 || '-%')`,
+      [tenantId, base],
+    )
+    const receiptId = prior?.n ? `${base}-${prior.n + 1}` : base
     const result = await settlePaymentRequestTx(tx, {
       shopId: input.shopId,
       code: req.code,
@@ -412,10 +452,44 @@ export async function confirmSignal(
     if (result.kind === 'duplicate') {
       const reason = result.twinOf ? `Đã ghi sổ qua SePay (${result.twinOf}), không ghi lại` : 'Khoản này đã được ghi sổ trước đó'
       await resolve(reason, receiptId)
-      return { status: 'already_posted', reason, result }
+      return { status: 'already_posted', code: req.code, reason, result }
     }
-    await resolve(`Đã ghi sổ vào ${req.code}`, receiptId)
-    return { status: 'posted', result }
+    await resolve(input.by === AUTO_ACTOR ? `Tự ghi sổ vào ${req.code}` : `Đã ghi sổ vào ${req.code}`, receiptId)
+    return { status: 'posted', code: req.code, result }
+  }
+}
+
+/**
+ * Undo a confirmation made by mistake (wrong QR, money that never arrived). The ledger is put back
+ * from the receipt's journal and the notice returns to the inbox, unmatched, to be assigned again.
+ */
+export async function reverseSignal(
+  connector: IDataConnector,
+  input: { shopId: string; signalId: string; by: string; note?: string },
+) {
+  return requireTx(connector).withTransaction(async (tx) => {
+    const tenantId = tx.tenantId ?? ''
+    const [sig] = await tx.query(
+      `SELECT id, match_status, receipt_id FROM bank_signals WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 FOR UPDATE`,
+      [tenantId, input.shopId, input.signalId],
+    )
+    if (!sig) throw new PaymentRequestError(404, 'Không tìm thấy thông báo giao dịch')
+    if (sig.match_status !== 'confirmed') throw new PaymentRequestError(409, 'Thông báo này chưa được ghi sổ')
+    let reversed: Awaited<ReturnType<typeof reversePaymentReceiptTx>> | null = null
+    // Only the receipt this notice created is undone; a notice resolved as a duplicate of another
+    // notice / of SePay simply goes back to the inbox.
+    if (sig.receipt_id && String(sig.receipt_id).startsWith(`IPH-${sig.id}`)) {
+      reversed = await reversePaymentReceiptTx(tx, { shopId: input.shopId, receiptId: sig.receipt_id, by: input.by, note: input.note })
+    }
+    const amount = reversed?.kind === 'reversed' ? reversed.amount : 0
+    await tx.query(
+      `UPDATE bank_signals SET match_status = 'unmatched', payment_request_id = NULL, receipt_id = NULL,
+              resolved_by = NULL, resolved_at = NULL, match_reason = $4
+        WHERE tenant_id = $1 AND branch_id = $2 AND id = $3`,
+      [tenantId, input.shopId, sig.id,
+        amount > 0 ? `Đã hoàn tác ghi sổ ${amount.toLocaleString('vi-VN')}đ, chờ gán lại` : 'Đã bỏ xác nhận, chờ gán lại'],
+    )
+    return { amount, request: reversed?.kind === 'reversed' ? reversed.request : null }
   })
 }
 
@@ -433,3 +507,9 @@ export async function rejectSignal(connector: IDataConnector, input: { shopId: s
     return rows[0]
   })
 }
+
+// ───────────────────────────── Settings ─────────────────────────────
+// Stored in shop_settings (bank_notify_auto_post, bank_notify_auto_max_amount): see ./settings.ts
+
+export interface BankNotifySettings { auto_post: boolean; auto_max_amount: number }
+export const DEFAULT_SETTINGS: BankNotifySettings = { auto_post: true, auto_max_amount: 10_000_000 }

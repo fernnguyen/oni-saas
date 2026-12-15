@@ -103,3 +103,14 @@ export async function rejectBankSignal(shopId: string, signalId: string, reason?
   if (!res.ok) throw new Error(json?.error || 'Không bỏ qua được')
   return json.data
 }
+
+export async function reverseBankSignal(shopId: string, signalId: string, note?: string) {
+  const res = await fetch(`/api/shops/${shopId}/bank-notify/signals/${signalId}/reverse`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(note ? { note } : {}),
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json?.error || 'Không hoàn tác được')
+  return json.data as { amount: number; request_status: string | null }
+}
