@@ -12,43 +12,23 @@ sinh bởi `scripts/shortcuts/build_shortcuts.py`). Nó mang sẵn trigger "Khi 
 - Lần đầu gửi, iOS hỏi cho phép gửi văn bản tới `<shop>.oni.vn`: chọn **Luôn cho phép**. Hộp này hiện cả khoá thiết bị, không chụp gửi.
 
 Cài đặt › Đối soát tự động hướng dẫn 3 bước có nút Tiếp: tải phím tắt → chọn ngân hàng và kết nối → bật tự động hoá.
-Các mục dưới đây mô tả thiết kế cũ (hai Phím tắt) để tham khảo.
+Không còn Phím tắt "ONI – Kết nối iPhone" riêng: phần kết nối nằm trong "ONI – Gửi thông báo chuyển khoản".
+Sửa Phím tắt thì sửa script rồi chạy lại `python3 scripts/shortcuts/build_shortcuts.py` (cần Mac đăng nhập iCloud); script
+ghi tệp đã ký vào `apps/web/public/shortcuts/` và một bản tên tiếng Việt vào `scripts/shortcuts/share/` để gửi AirDrop.
 
 Quyết định 2026-12-15: ONI phát hành Phím tắt mẫu cho mọi shop. Phím tắt mẫu **không chứa bí mật**: khoá thiết bị
-chỉ được tạo khi chủ shop quét mã kết nối, và được lưu trong một tệp trên iPhone.
+chỉ được tạo khi chủ shop quét mã kết nối, và được lưu trong tệp `ONI/device.txt` trên iPhone.
 
-**Tệp mẫu được sinh từ code** (2026-12-15): `scripts/shortcuts/build_shortcuts.py` dựng hai Phím tắt dưới đây,
-ký bằng `shortcuts sign --mode anyone` (cần một máy Mac đăng nhập iCloud) và ghi vào `apps/web/public/shortcuts/`:
-
-- `/shortcuts/oni-ket-noi-iphone.shortcut`
-- `/shortcuts/oni-gui-thong-bao-chuyen-khoan.shortcut`
-
-Trang *Cài đặt › Đối soát tự động* (khi chọn iPhone) có link tải và mã QR của hai tệp để quét bằng Camera iPhone.
-Sửa Phím tắt thì sửa script rồi chạy lại:
-
-```
-python3 scripts/shortcuts/build_shortcuts.py
-```
-
-Nếu muốn dùng bản dựng tay trên iPhone (*Chia sẻ › Sao chép liên kết iCloud*), đặt hai biến dưới đây; chúng được ưu
-tiên hơn tệp trong `public/shortcuts`. Đây là biến `NEXT_PUBLIC_*`, phải có lúc build (thêm vào `deploy.yml`):
-
-```
-NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL=https://www.icloud.com/shortcuts/…
-NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL=https://www.icloud.com/shortcuts/…
-```
-
-## 1. "ONI – Kết nối iPhone"
+## 1. Phần kết nối (chạy khi chưa có `ONI/device.txt`)
 
 | # | Hành động | Cấu hình |
 |---|---|---|
-| 1 | Quét mã QR hoặc mã vạch | — |
-| 2 | Nhận nội dung của URL | URL = *Mã QR*; Phương thức **POST**; Nội dung yêu cầu JSON rỗng |
+| 1 | Lấy link | Bộ nhớ tạm nếu có link `bank-notify/pair` (nút "Sao chép link kết nối"), không thì quét mã QR "Kết nối iPhone" |
+| 2 | Nhận nội dung của URL | URL = link ở bước 1; Phương thức **POST**; Nội dung yêu cầu JSON rỗng |
 | 3 | Lấy giá trị từ điển | Khoá `device_key` từ *Nội dung URL* |
 | 4 | Nếu *Giá trị từ điển* không có giá trị | Hiện thông báo `error` của phản hồi, Dừng phím tắt |
 | 5 | Văn bản | `{"key":"[device_key]","url":"[ingest_url]"}` (hai biến lấy từ phản hồi) |
 | 6 | Lưu tệp | Vào `Shortcuts/ONI/device.txt` (iOS lưu văn bản thành `.txt`), **Ghi đè nếu tệp tồn tại**, tắt *Hỏi nơi lưu* |
-| 7 | Hiện thông báo | `Đã kết nối với [shop_name], tài khoản …[account_tail]` |
 
 ## 2. "ONI – Gửi thông báo chuyển khoản"
 

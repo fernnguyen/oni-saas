@@ -112,7 +112,7 @@ một lần**:
 3. Màn hình hiện QR chứa `https://<app>/api/public/bank-notify/pair?s=<shopId>&c=<pairing_code>`. QR được vẽ
    **trên server Oni** (thư viện `qrcode`), không qua dịch vụ QR bên ngoài. Phím tắt mẫu chia sẻ qua iCloud và
    **không chứa bí mật nào** (xem `docs/IPHONE-SHORTCUT-TEMPLATE.md`).
-4. Phím tắt "ONI – Kết nối iPhone" *Quét mã QR*, rồi `POST` đúng URL đó (GET trả 405 để mở nhầm bằng Camera
+4. Phím tắt "ONI – Gửi thông báo chuyển khoản" (bấm ▶) *Quét mã QR*, rồi `POST` đúng URL đó (GET trả 405 để mở nhầm bằng Camera
    không kết nối được). Server trả `device_key` dạng `oni_dev.<shopId>.<32 byte base64url>` **đúng một lần**, đánh dấu
    mã đã dùng và chỉ lưu `sha256(device_key)`. `shopId` nằm trong khoá để endpoint công khai tìm được CSDL của shop.
 5. Phím tắt lưu khóa vào tệp `Shortcuts/Oni/device-key.txt`. Automation đọc khóa từ tệp này.

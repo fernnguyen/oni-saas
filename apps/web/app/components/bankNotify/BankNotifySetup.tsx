@@ -248,7 +248,7 @@ export function BankNotifySetup({ shopId, isOwner, reconcileHref }: Props) {
               <EmptyState
                 icon={<Smartphone className="h-6 w-6" />}
                 title="Chưa có thiết bị nào"
-                description="Bấm “Kết nối iPhone”, rồi quét mã QR bằng Phím tắt ONI trên iPhone nhận thông báo ngân hàng."
+                description="Bấm “Kết nối iPhone”, rồi trên iPhone mở phím tắt “ONI – Gửi thông báo chuyển khoản”, bấm ▶ và quét mã QR."
               />
             </div>
           ) : (
