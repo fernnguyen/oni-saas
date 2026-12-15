@@ -168,7 +168,12 @@ Phản hồi:
 
 ### 6.2 Bảo vệ endpoint
 - Tra khóa bằng `sha256(key)` qua index unique, sau đó so sánh lại bằng `timingSafeEqual`.
-- Rate-limit: 60 tin/phút/máy (đếm trên `bank_signals`). *(Chưa làm)* 20 lần sai khoá/phút/IP qua Redis.
+- Rate-limit: 60 tin/phút/máy (đếm trên `bank_signals`); vượt là máy bị **tạm khoá**.
+- Sai khoá / sai mã kết nối: 20 lần trong 10 phút mỗi IP thì trả 429 (P4). Đếm trong bảng có sẵn
+  `rate_limit_events` (Supabase); IP lấy từ `X-Real-IP` do nginx ghi đè, khách không giả được. Không biết IP thì
+  không chặn, tránh một bộ đếm chung chặn nhầm mọi máy.
+- Tự tạm khoá máy (P4) khi trong 1 giờ: 10 tin không đọc được, 3 tin của tài khoản khác, hoặc 3 lần dùng lại
+  `event_id` với nội dung khác. Máy tạm khoá nhận 401 như khoá sai; chỉ chủ shop **Mở khoá** hoặc **Thu hồi**.
 - **Không log** khóa, header, body. Chỉ log `device_id`, mã kết quả và độ dài body.
 - Lọc OTP: tin chứa `OTP|mã xác thực|ma xac thuc|không chia sẻ` sẽ trả `ignored` và **không lưu**.
 
@@ -292,11 +297,17 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
   Gửi Telegram/Push cho owner (`TELEGRAM_NOTIFICATIONS.md`).
 
 ## 9. Cảnh báo bất thường (gửi owner)
-- Máy mới kết nối, máy bị tạm khóa, có tin báo tài khoản lạ.
-- Một máy tự gạch nợ vượt 50% ngưỡng ngày.
-- Tin tự gạch nợ mà **không** có tín hiệu SePay tương ứng (nếu shop có cả hai nguồn).
-- ~~Số dư sau giao dịch trong các tin liên tiếp không khớp nhau~~: bỏ. Chủ shop coi số dư là riêng tư, nên ONI
-  che số dư trong tin trước khi lưu (`redactBalance`) và không lưu số dư (quyết định 2026-12-15).
+Sự kiện `BANK_DEVICE_ALERT` (mặc định bật, Telegram/Push):
+- Máy gửi tin của tài khoản khác (lần đầu trong 1 giờ), và khi máy bị tạm khoá (kèm lý do).
+- Máy mới kết nối: `BANK_DEVICE_PAIRED`. Mỗi lần tiền về / tự ghi sổ: `BANK_NOTIFY_RECEIVED`.
+
+**Đối soát** (P4): mục *Đối soát trong ngày* trên trang cài đặt (chọn ngày): số tin iPhone báo, tự ghi sổ, xác
+nhận tay, chưa xử lý, đã hoàn tác, không đọc được; tiền đã ghi vào QR theo nguồn (SePay / iPhone, khoản trùng tính
+một lần); danh sách tin chờ xử lý và máy đang tạm khoá. Cron `daily-scan` gửi bản tóm tắt qua sự kiện
+`BANK_NOTIFY_DIGEST` (mặc định tắt, chủ shop bật trong cài đặt thông báo).
+
+Chưa làm: ngưỡng tổng tự ghi sổ theo ngày; cảnh báo tin iPhone không có tín hiệu SePay tương ứng (cần P5).
+Bỏ: đối chiếu số dư giữa các tin (ONI không lưu số dư, quyết định 2026-12-15).
 
 ## 10. Giới hạn cần nói rõ với chủ shop
 - iPhone phải bật, có mạng, và app ngân hàng phải hiện **nội dung** trong thông báo. Một số ngân hàng ẩn nội dung
@@ -312,7 +323,7 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
 | P1 ✅ | `payment_requests` + QR theo mã `ONI…` ở CheckoutModal và công nợ khách, trang `/pay/{token}` gửi khách. SePay khớp theo mã mới | Luồng tạo đơn → gửi QR chạy được với SePay |
 | P2 ✅ | Kết nối iPhone, `POST /api/ingest/bank-notify`, parser lấy từ pay-personal (MIT, `bankNotify/vendor/payPersonal`, kiểm bằng 176 tin mẫu của họ), `bank_signals`, hộp tin | Chủ shop thấy tiền về trong Oni |
 | P3 ✅ | Gợi ý trên màn QR của POS + nút Xác nhận; hộp tin: Xác nhận / Gán QR / Bỏ qua; ghi sổ qua `settlePaymentRequestTx` (chung với SePay); SePay và iPhone cùng báo một khoản chỉ ghi một lần (`twin_of`). Tự ghi sổ (bật/tắt, ngưỡng) và Hoàn tác (§7.3) | Tiền về đúng mã là xong, nhầm thì hoàn tác |
-| P4 | Cảnh báo bất thường, tự khoá máy gửi tin lạ, giới hạn thử khoá sai theo IP, báo cáo đối soát | Giảm rủi ro khi máy bị lạm dụng |
+| P4 ✅ | Cảnh báo bất thường, tự khoá máy gửi tin lạ, giới hạn thử khoá sai theo IP, báo cáo đối soát (§6.2, §9) | Giảm rủi ro khi máy bị lạm dụng |
 | P5 | SePay ghi vào `bank_signals`, chống trùng chéo nguồn | Một hộp tin cho mọi nguồn |
 
 ## 12. Kiểm thử

@@ -8,7 +8,8 @@ import type { Pool as PgPool } from 'pg'
 import { PostgresConnector } from '../../packages/adapters/src/postgresAdapter'
 import { createPaymentRequest, settlePaymentRequestTx } from '../../apps/web/lib/server/paymentRequests/service'
 import {
-  completePairing, confirmSignal, createPairing, ingestNotification, rejectSignal, reverseSignal, listDevices, listSignals, MAX_DEVICES_PER_BRANCH, revokeDevice,
+  completePairing, confirmSignal, createPairing, getReconciliation, ingestNotification, rejectSignal, resumeDevice, reverseSignal,
+  suspendDevice, RATE_LIMIT_PER_MINUTE, SUSPEND_AFTER_UNREADABLE, listDevices, listSignals, MAX_DEVICES_PER_BRANCH, revokeDevice,
   sha256, shopIdFromDeviceKey, validateIngestBody,
 } from '../../apps/web/lib/server/bankNotify/service'
 
@@ -435,4 +436,69 @@ test('undo is refused when SePay also reported the money, or the prepaid top-up 
   await q(`UPDATE customer_branch_stats SET prepaid_balance = '5000' WHERE customer_id = 'C-RV2' AND tenant_id = $1`, [TENANT])
   await assert.rejects(reverseSignal(connector, { shopId: BRANCH, signalId: s4, by: 'owner-1' }), /trả trước/)
   assert.equal(await orderPaid('ORD-RV-4'), 20000, 'nothing changed on refusal')
+})
+
+
+// ───────────────────────────── P4: suspension and reconciliation ─────────────────────────────
+
+const deviceRow = async (id: string) => (await q(`SELECT suspended_at, suspended_reason FROM bank_notify_devices WHERE id = $1`, [id]))[0]
+
+test('flooding past the per-minute limit suspends the device; it then gets the plain 401 until the owner resumes it', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  for (let i = 0; i < RATE_LIMIT_PER_MINUTE; i++) {
+    await send(d.deviceKey, `TPBank: TK: xxxx1234 PS:+${1000 + i},000VND SD: 1,000VND ND: flood ${i}`)
+  }
+  const over = await send(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+9,000VND SD: 1,000VND ND: one more')
+  assert.equal(over.http, 429)
+  assert.match(String((over as any).suspended), /quá/)
+  assert.ok((await deviceRow(d.deviceId)).suspended_at)
+  const blocked = await send(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+9,000VND SD: 1,000VND ND: after')
+  assert.deepEqual([blocked.http, (blocked as any).error], [401, 'Unauthorized'])
+
+  await resumeDevice(connector, BRANCH, d.deviceId)
+  assert.equal((await deviceRow(d.deviceId)).suspended_at, null)
+  await assert.rejects(resumeDevice(connector, BRANCH, d.deviceId), /không bị tạm khoá/)
+  await q(`DELETE FROM bank_signals WHERE device_id = $1`, [d.deviceId]) // let the next minute in
+  assert.equal((await send(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+9,000VND SD: 1,000VND ND: back')).http, 202)
+})
+
+test('a stream of unreadable notices suspends the device; route-level counters use suspendDevice once', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  let last: any
+  for (let i = 0; i < SUSPEND_AFTER_UNREADABLE; i++) last = await send(d.deviceKey, `TPBank thong bao: TK xxxx1234 PS: + VND ND: rac ${i}`)
+  assert.equal(last.status, 'received')
+  assert.match(String(last.suspended), /không đọc được/)
+  assert.ok((await deviceRow(d.deviceId)).suspended_at)
+  assert.equal(await suspendDevice(connector, BRANCH, d.deviceId, 'again'), false, 'already suspended')
+
+  const d2 = await pairDevice()
+  assert.equal(await suspendDevice(connector, BRANCH, d2.deviceId, '3 tin của tài khoản khác trong 1 giờ'), true)
+  assert.equal((await deviceRow(d2.deviceId)).suspended_reason, '3 tin của tài khoản khác trong 1 giờ')
+})
+
+test('day reconciliation counts what the phones reported and what became of it', { skip }, async () => {
+  await freshSlate()
+  const tenantDay = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10) // received_at is stored in GMT+7
+  await q(`DELETE FROM bank_signals WHERE tenant_id = $1`, [TENANT])
+  await q(`DELETE FROM payment_request_receipts WHERE tenant_id = $1`, [TENANT])
+  const d = await pairDevice()
+  await seedOrder('ORD-RC-1', 25000)
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-RC-1', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const auto = await ingestNotification(connector, { shopId: BRANCH, deviceKey: d.deviceKey, body: { event_id: `evt-${++seq}-rc`, app: 'TPBank', message: notice('25,000', request.code) }, settings: { auto_post: true, auto_max_amount: 100000 } })
+  assert.equal((auto as any).match_status, 'confirmed')
+  const pend = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+7,000VND SD: 1,000VND ND: chua ro')
+  const rej = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+3,000VND SD: 1,000VND ND: bo qua')
+  await rejectSignal(connector, { shopId: BRANCH, signalId: rej, by: 'owner-1' })
+  await send(d.deviceKey, 'TPBank thong bao: TK xxxx1234 PS: + VND ND: rac')
+
+  const r = await getReconciliation(connector, BRANCH, tenantDay)
+  assert.deepEqual([r.received.count, r.received.amount], [4, 35000])
+  assert.deepEqual([r.auto_posted.count, r.auto_posted.amount], [1, 25000])
+  assert.deepEqual([r.pending.count, r.pending.amount], [1, 7000])
+  assert.deepEqual([r.rejected.count, r.unreadable.count, r.confirmed.count], [1, 1, 0])
+  assert.equal(r.pending_items[0].id, pend)
+  assert.equal(r.by_source.iphone?.amount, 25000)
+  assert.equal(r.pending_items.some((x) => /SD|1,000/.test(x.content || '')), false, 'no balance in the report')
 })

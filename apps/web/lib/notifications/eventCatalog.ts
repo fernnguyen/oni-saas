@@ -52,6 +52,8 @@ export const NOTIFICATION_EVENT_CATALOG: readonly NotificationEventDefinition[] 
   { id: 'ORDER_CREATED', label: 'Đơn hàng mới', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
   { id: 'PAYMENT_RECEIVED', label: 'Thanh toán thành công', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
   { id: 'BANK_NOTIFY_RECEIVED', label: 'Thông báo chuyển khoản từ iPhone (chờ xác nhận)', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
+  { id: 'BANK_DEVICE_ALERT', label: 'Cảnh báo iPhone nhận thông báo chuyển khoản (tài khoản lạ, tạm khoá)', group: 'operations', defaultEnabled: true, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
+  { id: 'BANK_NOTIFY_DIGEST', label: 'Đối soát chuyển khoản iPhone cuối ngày', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
   { id: 'BANK_DEVICE_PAIRED', label: 'iPhone mới kết nối nhận thông báo chuyển khoản', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
   { id: 'CUSTOMER_CREATED', label: 'Khách hàng mới', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
   { id: 'ORDER_CANCELLED', label: 'Hủy đơn hàng', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },

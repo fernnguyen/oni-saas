@@ -3,7 +3,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getSupabaseAdminClient } from '@/lib/server/supabaseAdmin'
 import { getConnectorForShop } from '@/lib/server/connectorFactory'
 import { dispatchNotification } from '@/lib/server/notifications'
-import { ingestNotification, shopIdFromDeviceKey, validateIngestBody } from '@/lib/server/bankNotify/service'
+import {
+  ingestNotification, shopIdFromDeviceKey, suspendDevice, validateIngestBody, SUSPEND_AFTER_CONFLICT, SUSPEND_AFTER_MISMATCH,
+} from '@/lib/server/bankNotify/service'
+import {
+  badKeyCounter, clientIp, conflictCounter, DEVICE_ANOMALY_WINDOW_SECONDS, ipBlocked, mismatchCounter, recordAndCount, recordBadAttempt,
+} from '@/lib/server/bankNotify/guard'
 import { supportsPaymentRequests } from '@/lib/server/paymentRequests/service'
 import { applySettlementEffects } from '@/lib/server/paymentRequests/effects'
 import { getBankNotifySettings } from '@/lib/server/bankNotify/settings'
@@ -11,6 +16,7 @@ import { getBankNotifySettings } from '@/lib/server/bankNotify/settings'
 const MAX_BODY_BYTES = 8 * 1024
 const json = (body: unknown, status: number) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
 const unauthorized = () => json({ status: 'error', error: 'Unauthorized' }, 401)
+const tooMany = () => json({ status: 'error', error: 'Thử quá nhiều lần, đợi ít phút' }, 429)
 
 function deviceKeyFrom(req: NextRequest): string {
   const direct = req.headers.get('x-oni-device-key')
@@ -26,10 +32,14 @@ function deviceKeyFrom(req: NextRequest): string {
  * Neither the key nor the message is ever logged.
  */
 export async function POST(req: NextRequest) {
+  const ipCounter = badKeyCounter(clientIp(req.headers))
+  // Wrong keys are counted per IP: guessing keys from one address stops after a few tries
+  const badKey = async () => { await recordBadAttempt(ipCounter); return unauthorized() }
   try {
+    if (await ipBlocked(ipCounter)) return tooMany()
     const key = deviceKeyFrom(req)
     const shopId = shopIdFromDeviceKey(key)
-    if (!shopId) return unauthorized()
+    if (!shopId) return badKey()
 
     const raw = await req.text()
     if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) return json({ status: 'error', error: 'Body quá lớn' }, 413)
@@ -40,12 +50,43 @@ export async function POST(req: NextRequest) {
 
     const { data: shop } = await getSupabaseAdminClient()
       .from('shops').select('id, tenant_id, name, slug').eq('id', shopId).maybeSingle()
-    if (!shop) return unauthorized()
+    if (!shop) return badKey()
     const connector = await getConnectorForShop(shop.id, shop.tenant_id)
-    if (!supportsPaymentRequests(connector)) return unauthorized()
+    if (!supportsPaymentRequests(connector)) return badKey()
 
     const settings = await getBankNotifySettings(shop.id)
     const out = await ingestNotification(connector, { shopId: shop.id, deviceKey: key, body: body.value, settings })
+    if (out.http === 401) return badKey()
+
+    // Device anomalies: notices of another account, or an event id reused for different text
+    let suspended = 'suspended' in out ? out.suspended : undefined
+    const device = out.status === 'error' ? out.device : undefined
+    if (out.status === 'error' && device && (out.http === 422 || out.http === 409)) {
+      const n = await recordAndCount(
+        out.http === 422 ? mismatchCounter(device.id) : conflictCounter(device.id), DEVICE_ANOMALY_WINDOW_SECONDS,
+      )
+      const limit = out.http === 422 ? SUSPEND_AFTER_MISMATCH : SUSPEND_AFTER_CONFLICT
+      if (n >= limit) {
+        const why = out.http === 422 ? `${limit} tin của tài khoản khác trong 1 giờ` : `${limit} lần gửi lại mã tin với nội dung khác trong 1 giờ`
+        if (await suspendDevice(connector, shop.id, device.id, why)) suspended = why
+      } else if (out.http === 422 && n === 1) {
+        await dispatchNotification(shop.tenant_id, shop.id, 'BANK_DEVICE_ALERT', {
+          title: `⚠️ iPhone gửi thông báo của tài khoản khác - ${shop.name}`,
+          message: `"${device.name}" vừa gửi một thông báo chuyển khoản không thuộc tài khoản đã gắn. ONI đã bỏ qua. Nếu lặp lại ${limit} lần trong 1 giờ, máy sẽ bị tạm khoá.`,
+          url: `/${shop.slug}/settings/bank-notify`,
+          data: { device_id: device.id },
+        })
+      }
+    }
+    if (suspended) {
+      const name = device?.name ?? (out.status === 'received' ? out.device_name : 'iPhone')
+      await dispatchNotification(shop.tenant_id, shop.id, 'BANK_DEVICE_ALERT', {
+        title: `🔒 Đã tạm khoá iPhone "${name}" - ${shop.name}`,
+        message: `Lý do: ${suspended}. Máy không gửi được thông báo chuyển khoản cho tới khi chủ shop mở khoá trong Cài đặt › Thông báo chuyển khoản.`,
+        url: `/${shop.slug}/settings/bank-notify`,
+        data: { device_id: device?.id ?? (out.status === 'received' ? out.device_id : undefined) },
+      })
+    }
 
     if (out.status === 'received' && out.posted) await applySettlementEffects(connector, shop.id, out.posted)
     if (out.status === 'received' && out.amount) {
@@ -61,7 +102,8 @@ export async function POST(req: NextRequest) {
     }
 
     const { http, ...rest } = out
-    const { posted: _posted, ...visible } = rest as typeof rest & { posted?: unknown }
+    const { posted: _posted, device: _device, device_id: _deviceId, suspended: _suspended, ...visible } =
+      rest as typeof rest & { posted?: unknown; device?: unknown; device_id?: unknown; suspended?: unknown }
     return json(visible, http)
   } catch (e) {
     console.error('[bank-notify ingest] failed:', (e as Error)?.message)
