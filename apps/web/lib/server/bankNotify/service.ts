@@ -260,6 +260,9 @@ export async function ingestNotification(
       return { http: 202, status: 'ignored', reason: parsed.reason }
     }
     if (parsed.ok && parsed.direction === 'out') return { http: 202, status: 'ignored', reason: 'outgoing' }
+    // No amount anywhere in the text (a bank app reminder, news, a login alert): noise, not "unreadable".
+    // Only a notice that looks like money but could not be read is kept, and counts towards suspension.
+    if (!parsed.ok && !looksLikeMoney(body.message)) return { http: 202, status: 'ignored', reason: 'no_amount' }
     if (parsed.ok && !accountMatches(device.account_number, parsed.accountTail)) {
       return {
         http: 422, status: 'error', error: 'Tài khoản trong tin không khớp tài khoản đã gắn với thiết bị',
@@ -280,7 +283,7 @@ export async function ingestNotification(
     // Hash of the masked text: a hash of the original would let the balance be brute-forced back
     const payloadHash = sha256(storedMessage)
 
-    // Match: a live payment request whose ONI code is in the content → suggestion (P3 confirms)
+    // Match: ONI code, then order number, then (no code) the amount of exactly one open QR
     let matchStatus = 'unmatched'
     let requestId: string | null = null
     let requestOpen = false
@@ -323,6 +326,22 @@ export async function ingestNotification(
           } else {
             reason = `Có mã đơn ${refs[0]} nhưng không tìm thấy đơn trong chi nhánh`
           }
+        } else {
+          // No code at all. Only kept when the amount is exactly what one open QR still waits for (a
+          // customer at the counter who cleared the content); a person confirms, it never auto-posts.
+          // Anything else is unrelated money (often the owner's own): dropped, its text never stored.
+          const same = await tx.query(
+            `SELECT id, code, kind, order_no, customer_name FROM payment_requests
+              WHERE tenant_id = $1 AND branch_id = $2 AND status IN ('pending', 'partially_paid') AND expires_at > $3::timestamp
+                AND amount - paid_amount = $4::numeric
+              LIMIT 2`,
+            [tenantId, input.shopId, now, String(parsed.amount)],
+          )
+          if (same.length !== 1) return { http: 202, status: 'ignored', reason: 'unrelated' }
+          const r = same[0]
+          matchStatus = 'suggested'
+          requestId = r.id
+          reason = `Không có mã trong nội dung; số tiền khớp ${r.kind === 'order' && r.order_no ? `đơn ${r.order_no}` : `QR ${r.code}${r.customer_name ? ` (${r.customer_name})` : ''}`}, cần xác nhận`
         }
       }
       // Same money reported by another device a moment ago → do not count it twice
@@ -720,3 +739,9 @@ export interface BankNotifySettings {
   auto_max_amount: number
 }
 export const DEFAULT_SETTINGS: BankNotifySettings = { enabled: false, auto_post: true, auto_max_amount: 10_000_000 }
+
+/** A money figure in the text: 1,000 / 50.000 / 1000000 VND / 50000đ / +20,000 */
+export function looksLikeMoney(text: string): boolean {
+  const t = String(text || '')
+  return /\d{1,3}(?:[.,]\d{3})+/.test(t) || /\d{4,}\s*(?:vnd|vnđ|đ|d\b)/i.test(t) || /[+-]\s?\d{4,}/.test(t)
+}

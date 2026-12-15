@@ -343,3 +343,18 @@ Bỏ: đối chiếu số dư giữa các tin (ONI không lưu số dư, quyết
    `paid_amount ≥ amount`. Phần dư ghi vào tài khoản khách (`prepaid_balance`, đã có). Khách lẻ không có tài
    khoản thì phần dư chỉ được ghi nhận và cảnh báo, chờ thu ngân xử lý.
 4. **Oni phát hành Phím tắt mẫu chính thức** (link iCloud) cho mọi shop, hướng dẫn kèm trong app.
+
+## Lọc tin trên server (2026-12-15)
+
+Phím tắt gửi mọi thông báo của app ngân hàng; server quyết định giữ hay bỏ, không lọc trên iPhone (mỗi ngân hàng viết tin một kiểu, lọc bằng điều kiện đơn giản dễ bỏ sót tin chuyển khoản).
+
+| Tin | Xử lý |
+|---|---|
+| OTP, quảng cáo, nhắc nhở, giao dịch thất bại, tiền ra | Bỏ, không lưu |
+| Không có số tiền nào (chúc mừng, thông báo đăng nhập…) | Bỏ, không lưu, không tính vào ngưỡng khoá máy |
+| Có dạng số tiền nhưng không đọc được | Lưu "Không đọc được", tính vào ngưỡng khoá máy |
+| Tiền vào có mã ONI hoặc mã đơn | Khớp và xử lý (tự ghi sổ hoặc chờ duyệt) |
+| Tiền vào không mã, số tiền bằng đúng số còn chờ của **một** QR đang mở | Lưu làm gợi ý, luôn phải bấm xác nhận |
+| Tiền vào không mã, không khớp hoặc khớp nhiều QR | Bỏ, không lưu (thường là tiền riêng của chủ shop) |
+
+Công nợ không có mã trong nội dung: gạch tay ở trang Công nợ. Không đoán theo tổng nợ của khách (shop lớn có nhiều khách cùng số nợ tròn).
