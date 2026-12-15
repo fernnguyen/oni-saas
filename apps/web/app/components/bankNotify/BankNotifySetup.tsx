@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Smartphone, ShieldCheck, ShieldOff, ShieldAlert, Plus, Zap, Hand } from 'lucide-react'
+import { Smartphone, ShieldCheck, ShieldOff, ShieldAlert, Plus, Zap, Hand, Copy } from 'lucide-react'
 import { SlideOver } from '@/app/components/ui/SlideOver'
 import { ShortcutGuide } from './ShortcutGuide'
 import { EmptyState } from '@/app/components/ui/EmptyState'
@@ -372,8 +372,23 @@ export function BankNotifySetup({ shopId, isOwner, reconcileHref }: Props) {
               dangerouslySetInnerHTML={{ __html: pairing.qr_svg }}
             />
             <p className="text-sm text-slate-700">
-              Mở <b>ONI – Kết nối iPhone</b> trên iPhone và quét mã này.
+              Trên iPhone, mở phím tắt <b>ONI – Gửi thông báo chuyển khoản</b>, bấm <b>▶</b> và quét mã này.
             </p>
+            <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+              <p className="mb-1">Đang mở trang này trên chính iPhone đó? Sao chép link, rồi bấm ▶ trong phím tắt:</p>
+              <button
+                type="button"
+                onClick={() =>
+                  navigator.clipboard.writeText(pairing.pair_url).then(
+                    () => toast.success('Đã sao chép. Mở phím tắt và bấm ▶'),
+                    () => toast.error('Không sao chép được, hãy quét mã bằng iPhone khác hoặc từ máy tính'),
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-md border border-orange-300 bg-white px-3 py-1 font-medium text-orange-700 hover:bg-orange-50"
+              >
+                <Copy className="h-3.5 w-3.5" /> Sao chép link kết nối
+              </button>
+            </div>
             <p className="text-xs text-slate-500">
               Dùng một lần · tài khoản …{pairing.fund.account_tail} · còn {Math.floor(secondsLeft / 60)}:
               {String(secondsLeft % 60).padStart(2, '0')}

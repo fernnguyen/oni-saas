@@ -61,14 +61,6 @@ const nextConfig = {
       },
       {
         // iOS names an imported Shortcut after the downloaded file: send the Vietnamese name
-        source: '/shortcuts/oni-ket-noi-iphone.shortcut',
-        headers: [
-          { key: 'Content-Type', value: 'application/octet-stream' },
-          { key: 'Content-Disposition', value: `attachment; filename="ONI - Ket noi iPhone.shortcut"; filename*=UTF-8''ONI%20%E2%80%93%20K%E1%BA%BFt%20n%E1%BB%91i%20iPhone.shortcut` },
-        ],
-      },
-      {
-        // iOS names an imported Shortcut after the downloaded file: send the Vietnamese name
         source: '/shortcuts/oni-gui-thong-bao-chuyen-khoan.shortcut',
         headers: [
           { key: 'Content-Type', value: 'application/octet-stream' },

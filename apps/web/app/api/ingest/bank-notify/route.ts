@@ -18,7 +18,7 @@ const json = (body: unknown, status: number) => NextResponse.json(body, { status
 // Shown as is by the Shortcut: same text for unknown, revoked and suspended keys (nothing to learn by probing)
 const unauthorized = () => json({
   status: 'error',
-  error: 'ONI không nhận khoá của iPhone này (chưa kết nối, đã thu hồi hoặc đang tạm khoá). Kiểm tra trong ONI › Cài đặt › Đối soát tự động, rồi chạy lại "ONI – Kết nối iPhone".',
+  error: 'ONI không nhận khoá của iPhone này (chưa kết nối, đã thu hồi hoặc đang tạm khoá). Kiểm tra trong ONI › Cài đặt › Đối soát tự động.',
 }, 401)
 const tooMany = () => json({ status: 'error', error: 'Thử quá nhiều lần, đợi ít phút' }, 429)
 

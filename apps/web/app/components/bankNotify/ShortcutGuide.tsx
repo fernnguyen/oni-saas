@@ -1,52 +1,37 @@
 'use client'
 
-// Step-by-step setup of the ONI Shortcuts on the owner's iPhone, written for people who rarely use the Shortcuts app.
-// Steps 2 and 4 show live status: a connected iPhone, and the connection test the Shortcut sends when run by hand
-// (ONI answers it and records only the time, see CONNECTION_TEST_MESSAGE on the server).
+// iPhone setup as a 3-step wizard (Next / Back), written for owners who rarely use the Shortcuts app.
+// One Shortcut does everything: the first ▶ connects the iPhone (pairing link copied or QR scanned) and sends ONI's
+// connection test; its attached automation then forwards bank notifications. Step 2 turns green when the test arrives
+// (a connected device with last_seen_at, see CONNECTION_TEST_MESSAGE on the server).
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CheckCircle2, Circle, Download, Loader2, Plus, Search } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, Download, Loader2, Plus, Search } from 'lucide-react'
 import QRCode from 'qrcode'
 import type { Device } from './shared'
 
-// Signed templates built by scripts/shortcuts/build_shortcuts.py and served from public/shortcuts.
-// An iCloud link in NEXT_PUBLIC_ONI_SHORTCUT_* (a template rebuilt on an iPhone) takes precedence.
-const templatePairUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL || '/shortcuts/oni-ket-noi-iphone.shortcut'
-const templateNotifyUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL || '/shortcuts/oni-gui-thong-bao-chuyen-khoan.shortcut'
-const PAIR_NAME = 'ONI – Kết nối iPhone'
-const NOTIFY_NAME = 'ONI – Gửi thông báo chuyển khoản'
-const TEST_WAIT_MS = 3 * 60 * 1000
+// Signed template built by scripts/shortcuts/build_shortcuts.py and served from public/shortcuts (next.config.mjs
+// names the download). An iCloud link in NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL takes precedence.
+const templateUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL || '/shortcuts/oni-gui-thong-bao-chuyen-khoan.shortcut'
+const NAME = 'ONI – Gửi thông báo chuyển khoản'
+const STEPS = ['Tải phím tắt', 'Chọn ngân hàng và kết nối', 'Bật tự động gửi'] as const
+const WAIT_MS = 5 * 60 * 1000
 
-/** QR of a download link, so the owner can open it on the iPhone from a computer screen */
-function DownloadQr({ href, label }: { href: string; label: string }) {
+/** QR of the download link, so the owner can open it on the iPhone from a computer screen */
+function DownloadQr({ href }: { href: string }) {
   const [src, setSrc] = useState('')
   useEffect(() => {
     const abs = new URL(href, window.location.origin).toString()
     QRCode.toDataURL(abs, { margin: 1, width: 240, errorCorrectionLevel: 'M' }).then(setSrc).catch(() => setSrc(''))
   }, [href])
   return (
-    <a href={href} className="flex w-40 flex-col items-center gap-1 rounded-xl border border-slate-200 bg-white p-2 text-center hover:border-orange-300">
-      {src ? <img src={src} alt={`Mã QR tải ${label}`} className="h-28 w-28" /> : <span className="h-28 w-28 animate-pulse rounded bg-slate-100" />}
+    <a href={href} className="flex w-44 flex-col items-center gap-1 rounded-xl border border-slate-200 bg-white p-2 text-center hover:border-orange-300">
+      {src ? <img src={src} alt={`Mã QR tải ${NAME}`} className="h-32 w-32" /> : <span className="h-32 w-32 animate-pulse rounded bg-slate-100" />}
       <span className="text-xs font-medium text-slate-700">
         <Download className="mr-1 inline h-3 w-3" />
-        {label}
+        {NAME}
       </span>
     </a>
-  )
-}
-
-function Step({ n, title, done, children }: { n: number; title: string; done?: boolean; children: ReactNode }) {
-  return (
-    <li className={`rounded-xl border p-4 ${done ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-white'}`}>
-      <div className="mb-2 flex items-center gap-2">
-        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${done ? 'bg-emerald-500 text-white' : 'bg-orange-100 text-orange-700'}`}>
-          {done ? <CheckCircle2 className="h-4 w-4" /> : n}
-        </span>
-        <h4 className="font-semibold text-slate-800">{title}</h4>
-        {done && <span className="text-xs font-medium text-emerald-700">Đã xong</span>}
-      </div>
-      <div className="space-y-2 pl-9 text-sm text-slate-700">{children}</div>
-    </li>
   )
 }
 
@@ -63,151 +48,174 @@ interface Props {
 
 export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconcileHref }: Props) {
   const active = devices.filter((d) => !d.revoked_at && !d.suspended_at)
-  const connected = active.length > 0
+  // Connected and the connection test (or a notice) has reached ONI
+  const tested = active.find((d) => d.last_seen_at)
+  const [step, setStep] = useState(() => (tested ? 2 : 0))
 
-  // Step 4: wait for a connection test, i.e. a device's last_seen_at moving past what it was when the owner started
-  const [testing, setTesting] = useState(false)
-  const [tested, setTested] = useState<Device | null>(null)
-  const baseline = useRef<Record<string, string>>({})
+  // While on step 2, refresh the device list until the test arrives
   const refreshRef = useRef(refreshDevices)
   refreshRef.current = refreshDevices
-  function startTest() {
-    baseline.current = Object.fromEntries(active.map((d) => [d.id, d.last_seen_at || '']))
-    setTested(null)
-    setTesting(true)
-  }
+  const waiting = step === 1 && !tested
   useEffect(() => {
-    if (!testing) return
+    if (!waiting) return
     const poll = setInterval(() => refreshRef.current(), 3000)
-    const stop = setTimeout(() => setTesting(false), TEST_WAIT_MS)
+    const stop = setTimeout(() => clearInterval(poll), WAIT_MS)
     return () => { clearInterval(poll); clearTimeout(stop) }
-  }, [testing])
-  useEffect(() => {
-    if (!testing) return
-    const hit = active.find((d) => (d.last_seen_at || '') > (baseline.current[d.id] ?? ''))
-    if (hit) {
-      setTested(hit)
-      setTesting(false)
-    }
-  }, [testing, active])
+  }, [waiting])
+
+  const done = [step > 0, !!tested, false]
+  const canNext = step === 0 || (step === 1 && !!tested)
 
   return (
     <section className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-      <h3 className="font-semibold text-slate-800">Cài đặt trên iPhone của chủ shop (làm 1 lần, khoảng 5 phút)</h3>
-      <p className="mb-3 mt-1 text-sm text-slate-600">
-        Làm lần lượt 4 bước. Cần iPhone đã cài app ngân hàng và bật thông báo của app đó. Máy tính và iPhone mở cùng lúc sẽ dễ làm hơn.
-      </p>
-      <ol className="space-y-3">
-        <Step n={1} title="Tải 2 Phím tắt của ONI về iPhone">
-          <p>
-            Trên máy tính: mở <Ui>Camera</Ui> của iPhone, quét lần lượt 2 mã dưới đây. Trên iPhone: chạm thẳng vào 2 ô dưới đây.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <DownloadQr href={templatePairUrl} label={PAIR_NAME} />
-            <DownloadQr href={templateNotifyUrl} label={NOTIFY_NAME} />
-          </div>
-          <p>
-            iPhone mở app Phím tắt và hỏi có thêm không: chạm <Ui>Thêm phím tắt</Ui>. Làm như vậy cho cả 2 Phím tắt.
-          </p>
-        </Step>
+      <h3 className="font-semibold text-slate-800">Cài đặt trên iPhone của chủ shop (làm 1 lần, khoảng 3 phút)</h3>
+      <p className="mt-1 text-sm text-slate-600">Cần iPhone đã cài app ngân hàng và bật thông báo của app đó.</p>
 
-        <Step n={2} title="Kết nối iPhone với ONI" done={connected}>
-          <ol className="list-[lower-alpha] space-y-1 pl-5">
-            <li>
-              Trên trang này, bấm{' '}
-              {isOwner ? (
-                <button type="button" onClick={onPair} className="inline-flex items-center gap-1 rounded-md bg-orange-500 px-2 py-0.5 text-xs font-medium text-white hover:bg-orange-600">
-                  <Plus className="h-3 w-3" /> Kết nối iPhone
-                </button>
-              ) : (
-                <b>Kết nối iPhone</b>
-              )}
-              , chọn tài khoản ngân hàng nhận tiền. Màn hình hiện một mã QR.
-            </li>
-            <li>Trên iPhone, mở app <Ui>Phím tắt</Ui>, chạm vào <Ui>{PAIR_NAME}</Ui>.</li>
-            <li>
-              iPhone hỏi quyền dùng Camera, chạm <Ui>Cho phép</Ui>, rồi đưa camera vào mã QR trên màn hình. Không quét bằng app Camera thường.
-            </li>
-            <li>iPhone báo <Ui>Đã kết nối ONI</Ui>, trang này tự hiện iPhone trong danh sách “iPhone đã kết nối”.</li>
-          </ol>
-          {connected && <p className="text-emerald-700">Đã có iPhone kết nối: {active.map((d) => d.name).join(', ')}.</p>}
-        </Step>
-
-        <Step n={3} title="Chọn app ngân hàng và bật tự động gửi">
-          <ol className="list-[lower-alpha] space-y-1 pl-5">
-            <li>
-              Trong app <Ui>Phím tắt</Ui>, chạm vào dấu <b>…</b> ở góc ô <Ui>{NOTIFY_NAME}</Ui> để mở Phím tắt.
-            </li>
-            <li>
-              Ở dòng trên cùng <Ui>Khi tôi nhận được thông báo từ</Ui>, chạm chỗ chọn ứng dụng, chọn app ngân hàng của bạn (ví dụ VCB Digibank, Agribank
-              Plus, TPBank Mobile), chạm <Ui>Xong</Ui>. Có nhiều app ngân hàng: chạm dấu <b>+</b> cạnh tên app để thêm.
-            </li>
-            <li>
-              Dòng báo tự động hoá đang tắt: chạm vào để bật, chọn <Ui>Chạy ngay</Ui> và tắt <Ui>Thông báo khi chạy</Ui>.
-            </li>
-            <li>Chạm <Ui>Xong</Ui>.</li>
-          </ol>
-          <details className="text-xs text-slate-500">
-            <summary className="cursor-pointer font-medium text-slate-600">Không thấy dòng “Khi tôi nhận được thông báo từ” (iOS cũ)? Tạo tự động hoá bằng tay</summary>
-            <ol className="mt-1 list-decimal space-y-1 pl-5">
-              <li>Trong app <Ui>Phím tắt</Ui>, chạm tab <Ui>Tự động hoá</Ui> ở dưới cùng, rồi chạm dấu <Ui>+</Ui>.</li>
-              <li>Chọn <Ui>Thông báo</Ui> (chuông đỏ), chọn app ngân hàng, chọn <Ui>Chạy ngay</Ui>, tắt <Ui>Thông báo khi chạy</Ui>, chạm <Ui>Tiếp</Ui>.</li>
-              <li>
-                Ở ô <Search className="inline h-3 w-3" /> <Ui>Tìm kiếm</Ui> cuối màn hình, gõ <b>chạy phím tắt</b>, chạm <Ui>Chạy phím tắt</Ui>, chọn{' '}
-                <Ui>{NOTIFY_NAME}</Ui>. Ở <Ui>Đầu vào</Ui> chọn <Ui>Thông báo</Ui>, chạm <Ui>Xong</Ui>.
-              </li>
-            </ol>
-          </details>
-          <p className="text-xs text-slate-500">
-            Ngân hàng chỉ gửi SMS, không gửi thông báo trong app: tạo tự động hoá bằng tay như trên, nhưng chọn <Ui>Tin nhắn</Ui>, người gửi là tên ngân
-            hàng, nội dung chứa dấu <b>+</b>.
-          </p>
-        </Step>
-
-        <Step n={4} title="Gửi thử để kiểm tra" done={!!tested}>
-          <ol className="list-[lower-alpha] space-y-1 pl-5">
-            <li>Bấm nút <b>Bắt đầu kiểm tra</b> dưới đây.</li>
-            <li>
-              Trên iPhone, mở app <Ui>Phím tắt</Ui>, chạm vào <Ui>{NOTIFY_NAME}</Ui> (hoặc nút ▶ khi đang mở nó). Phím tắt gửi một tin thử (không
-              phải tiền thật) tới ONI.
-            </li>
-            <li>iPhone hiện <Ui>Kết nối thành công</Ui> và trang này chuyển sang màu xanh.</li>
-          </ol>
-          <div className="flex flex-wrap items-center gap-3">
+      {/* Progress */}
+      <ol className="my-4 flex flex-wrap items-center gap-2">
+        {STEPS.map((label, i) => (
+          <li key={label} className="flex items-center gap-2">
             <button
               type="button"
-              onClick={startTest}
-              disabled={testing || !connected}
-              className="inline-flex items-center gap-2 rounded-lg border border-orange-300 bg-white px-3 py-1.5 text-sm font-medium text-orange-700 hover:bg-orange-50 disabled:opacity-50"
+              onClick={() => setStep(i)}
+              className={`flex items-center gap-2 rounded-full px-3 py-1 text-sm ${
+                i === step ? 'bg-orange-500 text-white' : done[i] ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-slate-600 ring-1 ring-slate-200'
+              }`}
             >
-              {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Circle className="h-4 w-4" />}
-              {testing ? 'Đang chờ tin thử từ iPhone…' : tested ? 'Kiểm tra lại' : 'Bắt đầu kiểm tra'}
+              {done[i] && i !== step ? <CheckCircle2 className="h-4 w-4" /> : <span className="font-semibold">{i + 1}</span>}
+              {label}
             </button>
-            {!connected && <span className="text-xs text-slate-500">Làm bước 2 trước.</span>}
-          </div>
-          {tested && (
-            <p className="rounded-lg bg-emerald-100 px-3 py-2 font-medium text-emerald-800">
-              Kết nối thành công: ONI đã nhận tin thử từ “{tested.name}”. Từ giờ, khi app ngân hàng báo tiền về, ONI sẽ tự nhận.
-            </p>
-          )}
-          {!testing && !tested && Object.keys(baseline.current).length > 0 && (
-            <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-800">
-              Chưa nhận được tin thử sau 3 phút. Xem thông báo trên iPhone: nếu báo “Chưa kết nối được ONI”, làm lại bước 2. Bấm “Kiểm tra lại” để thử tiếp.
-            </p>
-          )}
-          <p className="text-xs text-slate-500">
-            Tin thử kiểm tra Phím tắt và kết nối. Để chắc bước 3 chạy đúng, chuyển một khoản nhỏ vào tài khoản đã chọn và xem ở{' '}
-            {reconcileHref ? (
-              <a href={reconcileHref} className="font-medium text-orange-600 hover:underline">Tài chính › Đối soát chuyển khoản</a>
-            ) : (
-              'Tài chính › Đối soát chuyển khoản'
-            )}
-            .
-          </p>
-        </Step>
+            {i < STEPS.length - 1 && <span className="h-px w-6 bg-slate-300" />}
+          </li>
+        ))}
       </ol>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
+        {step === 0 && (
+          <div className="space-y-3">
+            <p>
+              Tải phím tắt <Ui>{NAME}</Ui> về iPhone. Đang xem trên máy tính: mở <Ui>Camera</Ui> của iPhone quét mã dưới đây. Đang xem trên iPhone:
+              chạm vào ô dưới đây.
+            </p>
+            <DownloadQr href={templateUrl} />
+            <p>
+              App Phím tắt mở ra và hỏi có thêm không: chạm <Ui>Thêm phím tắt</Ui>.
+            </p>
+          </div>
+        )}
+
+        {step === 1 && (
+          <div className="space-y-3">
+            <ol className="list-[lower-alpha] space-y-2 pl-5">
+              <li>
+                Trong app <Ui>Phím tắt</Ui>, chạm dấu <b>…</b> ở góc ô <Ui>{NAME}</Ui> để mở phím tắt.
+              </li>
+              <li>
+                Ở dòng trên cùng <Ui>Khi tôi nhận được thông báo từ</Ui>, chạm chỗ chọn ứng dụng, chọn app ngân hàng của bạn (ví dụ VCB Digibank,
+                Agribank Plus, TPBank Mobile), chạm <Ui>Xong</Ui>. Nhiều app ngân hàng: chạm dấu <b>+</b> cạnh tên app để thêm.
+              </li>
+              <li>
+                Trên trang này, bấm{' '}
+                {isOwner ? (
+                  <button type="button" onClick={onPair} className="inline-flex items-center gap-1 rounded-md bg-orange-500 px-2 py-0.5 text-xs font-medium text-white hover:bg-orange-600">
+                    <Plus className="h-3 w-3" /> Kết nối iPhone
+                  </button>
+                ) : (
+                  <b>Kết nối iPhone</b>
+                )}{' '}
+                và chọn tài khoản nhận tiền. Màn hình hiện mã QR. Nếu bạn đang mở trang này trên chính iPhone đó, bấm <b>Sao chép link kết nối</b>{' '}
+                thay vì quét.
+              </li>
+              <li>
+                Trong phím tắt, bấm nút <b>▶</b> ở góc dưới. Lần đầu iPhone hỏi quyền Camera hoặc quyền dán: chạm <Ui>Cho phép</Ui>, rồi quét mã QR
+                trên màn hình máy tính.
+              </li>
+              <li>
+                iPhone hiện <Ui>Kết nối thành công</Ui>, và bước này trên trang chuyển màu xanh.
+              </li>
+            </ol>
+            {tested ? (
+              <p className="rounded-lg bg-emerald-100 px-3 py-2 font-medium text-emerald-800">
+                Kết nối thành công: ONI đã nhận tin thử từ “{tested.name}”.
+              </p>
+            ) : (
+              <p className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-slate-600">
+                <Loader2 className="h-4 w-4 animate-spin" /> Đang chờ iPhone gửi tin thử…
+              </p>
+            )}
+            <p className="text-xs text-slate-500">
+              iPhone báo “Chưa kết nối được ONI”: đọc lý do trên màn hình, bấm OK rồi quét mã mới (bấm lại Kết nối iPhone để lấy mã).
+            </p>
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="space-y-3">
+            <ol className="list-[lower-alpha] space-y-2 pl-5">
+              <li>
+                Trong phím tắt <Ui>{NAME}</Ui>, chạm dòng báo tự động hoá đang tắt ở trên cùng để bật.
+              </li>
+              <li>
+                Chọn <Ui>Chạy ngay</Ui> và tắt <Ui>Thông báo khi chạy</Ui>. Chạm <Ui>Xong</Ui>.
+              </li>
+              <li>
+                Chuyển thử một khoản nhỏ vào tài khoản đã chọn. Vài giây sau, khoản tiền hiện ở{' '}
+                {reconcileHref ? (
+                  <a href={reconcileHref} className="font-medium text-orange-600 hover:underline">Tài chính › Đối soát chuyển khoản</a>
+                ) : (
+                  'Tài chính › Đối soát chuyển khoản'
+                )}
+                .
+              </li>
+            </ol>
+            <details className="text-xs text-slate-500">
+              <summary className="cursor-pointer font-medium text-slate-600">
+                Không thấy dòng “Khi tôi nhận được thông báo từ” (iOS cũ), hoặc ngân hàng chỉ gửi SMS?
+              </summary>
+              <ol className="mt-1 list-decimal space-y-1 pl-5">
+                <li>Trong app <Ui>Phím tắt</Ui>, chạm tab <Ui>Tự động hoá</Ui> ở dưới cùng, rồi chạm dấu <Ui>+</Ui>.</li>
+                <li>
+                  Chọn <Ui>Thông báo</Ui> rồi chọn app ngân hàng (ngân hàng gửi SMS: chọn <Ui>Tin nhắn</Ui>, người gửi là tên ngân hàng, nội dung chứa
+                  dấu <b>+</b>). Chọn <Ui>Chạy ngay</Ui>, tắt <Ui>Thông báo khi chạy</Ui>, chạm <Ui>Tiếp</Ui>.
+                </li>
+                <li>
+                  Ở ô <Search className="inline h-3 w-3" /> <Ui>Tìm kiếm</Ui> cuối màn hình, gõ <b>chạy phím tắt</b>, chạm <Ui>Chạy phím tắt</Ui>, chọn{' '}
+                  <Ui>{NAME}</Ui>. Ở <Ui>Đầu vào</Ui> chọn thông báo (hoặc tin nhắn), chạm <Ui>Xong</Ui>.
+                </li>
+              </ol>
+            </details>
+          </div>
+        )}
+
+        <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+          <button
+            type="button"
+            onClick={() => setStep((s) => Math.max(0, s - 1))}
+            disabled={step === 0}
+            className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 hover:bg-slate-50 disabled:invisible"
+          >
+            <ArrowLeft className="h-4 w-4" /> Quay lại
+          </button>
+          <span className="text-xs text-slate-400">Bước {step + 1}/{STEPS.length}</span>
+          {step < STEPS.length - 1 ? (
+            <button
+              type="button"
+              onClick={() => setStep((s) => s + 1)}
+              disabled={!canNext}
+              className="inline-flex items-center gap-1 rounded-lg bg-orange-500 px-4 py-1.5 font-medium text-white hover:bg-orange-600 disabled:opacity-50"
+            >
+              {step === 0 ? 'Đã thêm phím tắt, tiếp' : 'Tiếp'} <ArrowRight className="h-4 w-4" />
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-emerald-700">
+              <CheckCircle2 className="h-4 w-4" /> Xong
+            </span>
+          )}
+        </div>
+      </div>
+
       <p className="mt-3 text-xs text-slate-500">
-        Không gửi tệp ONI/device.txt trên iPhone cho ai. Mất máy hoặc đổi máy: thu hồi iPhone ở danh sách “iPhone đã kết nối”, rồi kết nối máy mới.
+        Không gửi tệp ONI/device.txt trên iPhone cho ai. Mất máy hoặc đổi máy: thu hồi iPhone ở danh sách “iPhone đã kết nối”, rồi làm lại bước 2 trên máy mới.
       </p>
     </section>
   )

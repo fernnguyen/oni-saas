@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Build the two ONI iPhone Shortcut templates (docs/IPHONE-SHORTCUT-TEMPLATE.md) from code and sign them.
+Build the ONI iPhone Shortcut template (docs/IPHONE-SHORTCUT-TEMPLATE.md) from code and sign them.
 
     python3 scripts/shortcuts/build_shortcuts.py            # writes apps/web/public/shortcuts/*.shortcut
     python3 scripts/shortcuts/build_shortcuts.py --unsigned # plist only (no macOS / iCloud needed)
 
 Signing uses macOS `shortcuts sign --mode anyone` (needs a Mac signed in to iCloud). iOS only imports signed files.
-The templates hold no secret: the device key is created when the owner scans the one-time pairing QR and is kept in
-a file on the iPhone (Shortcuts/ONI/device.txt).
+The template holds no secret: the device key is created on the first run, from the one-time pairing link (copied in ONI
+or scanned from its QR), and is kept in a file on the iPhone (Shortcuts/ONI/device.txt).
 """
 import argparse
 import os
@@ -127,52 +127,64 @@ def if_no_value(ref, body):
     ]
 
 
-# ── 1. ONI – Kết nối iPhone ──────────────────────────────────────────────────
+def if_has_value(ref, body):
+    """If <ref> has any value: body. End If."""
+    group = new_id()
+    return [
+        action('conditional', GroupingIdentifier=group, WFControlFlowMode=0, WFCondition=100,
+               WFInput={'Type': 'Variable', 'Variable': attachment(ref)}),
+        *body,
+        action('conditional', GroupingIdentifier=group, WFControlFlowMode=2),
+    ]
 
-def pair_shortcut():
-    scan, fetch, key, url, err, shop, tail, js = (new_id() for _ in range(8))
-    scan_out = output_ref(scan, 'QR/Barcode')
+
+# ── ONI – Gửi thông báo chuyển khoản (the only template) ─────────────────────
+# One Shortcut does everything, so an owner downloads one file:
+#   • run by hand, not connected yet → connect (pairing link copied in ONI, or scan its QR), then send the test
+#   • run by hand, connected          → send ONI's connection test and show the answer
+#   • fired by the attached automation (a bank notification) → forward it to ONI, silently
+PAIR_PATH_MARK = 'bank-notify/pair'
+
+
+def pair_flow():
+    """Connect this iPhone: POST the one-time pairing link and keep {key,url} in ONI/device.txt."""
+    clip, clip_text, scan, pick, fetch, key, err, url, js = (new_id() for _ in range(9))
+    group = new_id()
     fetch_out = output_ref(fetch, 'Contents of URL')
     key_out = output_ref(key, 'Dictionary Value')
-    url_out = output_ref(url, 'Dictionary Value')
-    err_out = output_ref(err, 'Dictionary Value')
 
     def value_of(uid, k):
         return action('getvalueforkey', UUID=uid, WFGetDictionaryValueType='Value', WFDictionaryKey=k,
                       WFInput=attachment(fetch_out))
 
-    actions = [
-        action('comment', WFCommentActionText=(
-            'ONI – Kết nối iPhone. Quét mã QR "Kết nối iPhone" trong ONI (Cài đặt › Đối soát tự động). '
-            'Mã dùng một lần, hết hạn sau 10 phút. Không quét mã bằng Camera.')),
+    return [
+        # Owner on the iPhone itself tapped "Sao chép link kết nối" in ONI; otherwise scan the QR on the computer
+        action('getclipboard', UUID=clip),
+        action('conditional', GroupingIdentifier=group, WFControlFlowMode=0, WFCondition=99,
+               WFConditionalActionString=PAIR_PATH_MARK,
+               WFInput={'Type': 'Variable', 'Variable': attachment(output_ref(clip, 'Clipboard'))}),
+        action('setclipboard', WFInput=''),  # the link is single-use: do not leave it behind
+        action('gettext', UUID=clip_text, WFTextActionText=text(output_ref(clip, 'Clipboard'))),
+        action('conditional', GroupingIdentifier=group, WFControlFlowMode=1),
         action('scanbarcode', UUID=scan),
-        # The QR holds the one-time pairing link of this ONI server; POST it once
-        action('downloadurl', UUID=fetch, WFURL=text(scan_out), WFHTTPMethod='POST', WFHTTPBodyType='JSON',
-               WFJSONValues=dictionary([])),
+        action('conditional', UUID=pick, GroupingIdentifier=group, WFControlFlowMode=2),
+        action('downloadurl', UUID=fetch, WFURL=text(output_ref(pick, 'If Result')), WFHTTPMethod='POST',
+               WFHTTPBodyType='JSON', WFJSONValues=dictionary([])),
         value_of(key, 'device_key'),
         value_of(err, 'error'),
         *if_no_value(key_out, [
             action('alert', WFAlertActionTitle='Không kết nối được',
-                   WFAlertActionMessage=text(err_out), WFAlertActionCancelButtonShown=False),
+                   WFAlertActionMessage=text(output_ref(err, 'Dictionary Value'),
+                                             '\n\nTrong ONI, bấm "Kết nối iPhone" để lấy mã mới rồi bấm ▶ lại.'),
+                   WFAlertActionCancelButtonShown=False),
             action('exit'),
         ]),
         value_of(url, 'ingest_url'),
-        value_of(shop, 'shop_name'),
-        value_of(tail, 'account_tail'),
-        action('gettext', UUID=js, WFTextActionText=text('{"key":"', key_out, '","url":"', url_out, '"}')),
+        action('gettext', UUID=js, WFTextActionText=text('{"key":"', key_out, '","url":"', output_ref(url, 'Dictionary Value'), '"}')),
         action('documentpicker.save', WFInput=attachment(output_ref(js, 'Text')), WFAskWhereToSave=False,
                WFFileDestinationPath=DEVICE_FILE, WFSaveFileOverwrite=True),
-        action('alert', WFAlertActionTitle='Đã kết nối ONI',
-               WFAlertActionMessage=text('iPhone này đã kết nối với ', output_ref(shop, 'Dictionary Value'),
-                                         ', tài khoản …', output_ref(tail, 'Dictionary Value'),
-                                         '. Bước tiếp theo: mở phím tắt "ONI – Gửi thông báo chuyển khoản", '
-                                         'chọn app ngân hàng và bật tự động hoá.'),
-               WFAlertActionCancelButtonShown=False),
     ]
-    return workflow(actions, glyph=59511, color=4282601983, accepts_input=False)
 
-
-# ── 2. ONI – Gửi thông báo chuyển khoản ──────────────────────────────────────
 
 # Keep in sync with CONNECTION_TEST_MESSAGE in apps/web/lib/server/bankNotify/service.ts
 TEST_MESSAGE = 'ONI-KIEM-TRA-KET-NOI'
@@ -191,59 +203,70 @@ def connection_test(url_ref, key_ref):
         action('getvalueforkey', UUID=err, WFGetDictionaryValueType='Value', WFDictionaryKey='error',
                WFInput=attachment(send_out)),
         *if_no_value(ok_out, [
+            # Revoked / suspended / another branch mode: say why, and offer to connect again (Cancel stops here)
             action('alert', WFAlertActionTitle='Chưa kết nối được ONI',
-                   WFAlertActionMessage=text(output_ref(err, 'Dictionary Value')), WFAlertActionCancelButtonShown=False),
+                   WFAlertActionMessage=text(output_ref(err, 'Dictionary Value'),
+                                             '\n\nBấm OK để kết nối lại (cần mã "Kết nối iPhone" mới trong ONI).'),
+                   WFAlertActionCancelButtonShown=True),
+            *pair_flow(),
+            action('alert', WFAlertActionTitle='Đã kết nối lại',
+                   WFAlertActionMessage='Bấm ▶ thêm một lần để gửi thử.', WFAlertActionCancelButtonShown=False),
             action('exit'),
         ]),
-        action('alert', WFAlertActionTitle='Kết nối thành công', WFAlertActionMessage=text(ok_out),
+        action('alert', WFAlertActionTitle='Kết nối thành công',
+               WFAlertActionMessage=text(ok_out, '\n\nBước cuối: bật tự động hoá ở dòng trên cùng của phím tắt này.'),
                WFAlertActionCancelButtonShown=False),
         action('exit'),
     ]
 
 
 def notify_shortcut():
-    file_, conf, key, url, msg, digest, send = (new_id() for _ in range(7))
-    conf_out = output_ref(conf, 'Dictionary')
+    msg, file1, file2, conf, key, url, digest, send = (new_id() for _ in range(8))
     msg_out = output_ref(msg, 'Text')
+    conf_out = output_ref(conf, 'Dictionary')
+    key_ref = output_ref(key, 'Dictionary Value')
+    url_ref = output_ref(url, 'Dictionary Value')
+
+    def open_key_file(uid):
+        return action('documentpicker.open', UUID=uid, WFGetFilePath=DEVICE_FILE, WFShowFilePicker=False,
+                      WFFileErrorIfNotFound=False)
 
     actions = [
         action('comment', WFCommentActionText=(
-            'ONI – Gửi thông báo chuyển khoản. Ở dòng "Khi tôi nhận được thông báo từ", chạm để chọn app ngân hàng, '
-            'rồi bật tự động hoá. Chạy "ONI – Kết nối iPhone" trước. Bấm ▶ (không có thông báo) để gửi tin thử. '
-            'Không chỉnh khoá trong tệp ONI/device.txt.')),
-        action('documentpicker.open', UUID=file_, WFGetFilePath=DEVICE_FILE, WFShowFilePicker=False,
-               WFFileErrorIfNotFound=False),
-        *if_no_value(output_ref(file_, 'File'), [
-            action('notification', WFNotificationActionTitle='ONI chưa kết nối',
-                   WFNotificationActionBody='Chạy phím tắt "ONI – Kết nối iPhone" và quét mã trong ONI trước.'),
-            action('exit'),
+            'ONI – Gửi thông báo chuyển khoản. 1) Ở dòng "Khi tôi nhận được thông báo từ", chọn app ngân hàng. '
+            '2) Bấm ▶: lần đầu phím tắt kết nối với ONI (dùng link đã sao chép hoặc quét mã "Kết nối iPhone" trong ONI) '
+            'rồi gửi thử. 3) Bật tự động hoá. Không chỉnh tệp ONI/device.txt.')),
+        # The bank notification: from the attached automation, or passed in by an automation that runs this Shortcut
+        action('gettext', UUID=msg, WFTextActionText=text(TRIGGER_OUTPUT, SHORTCUT_INPUT)),
+        open_key_file(file1),
+        *if_no_value(output_ref(file1, 'File'), [
+            # Fired by a notification before the iPhone was connected: nothing to do, and no camera in the background
+            *if_has_value(msg_out, [
+                action('notification', WFNotificationActionTitle='ONI chưa kết nối',
+                       WFNotificationActionBody='Mở phím tắt "ONI – Gửi thông báo chuyển khoản" và bấm ▶ để kết nối.'),
+                action('exit'),
+            ]),
+            *pair_flow(),
         ]),
-        action('detect.dictionary', UUID=conf, WFInput=attachment(output_ref(file_, 'File'))),
+        open_key_file(file2),
+        action('detect.dictionary', UUID=conf, WFInput=attachment(output_ref(file2, 'File'))),
         action('getvalueforkey', UUID=key, WFGetDictionaryValueType='Value', WFDictionaryKey='key',
                WFInput=attachment(conf_out)),
         action('getvalueforkey', UUID=url, WFGetDictionaryValueType='Value', WFDictionaryKey='url',
                WFInput=attachment(conf_out)),
-        # The notification (or text) passed in by the automation, as plain text
-        # The bank notification: from the attached automation, or passed in by an automation that runs this Shortcut
-        action('gettext', UUID=msg, WFTextActionText=text(TRIGGER_OUTPUT, SHORTCUT_INPUT)),
-        # Run by hand (no notification): send ONI's fixed connection test and show the answer
-        *if_no_value(msg_out, connection_test(output_ref(url, 'Dictionary Value'), output_ref(key, 'Dictionary Value'))),
+        # Run by hand (no notification): ONI's fixed connection test, with its answer on screen
+        *if_no_value(msg_out, connection_test(url_ref, key_ref)),
         # Same notice delivered twice → same event_id → ONI records it once
         action('hash', UUID=digest, WFHashType='SHA256', WFInput=attachment(msg_out)),
-        action('downloadurl', UUID=send, WFURL=text(output_ref(url, 'Dictionary Value')), WFHTTPMethod='POST',
-               WFHTTPBodyType='JSON',
-               WFHTTPHeaders=dictionary([('X-Oni-Device-Key', output_ref(key, 'Dictionary Value'))]),
-               WFJSONValues=dictionary([
-                   ('event_id', output_ref(digest, 'Hash')),
-                   ('message', msg_out),
-               ])),
+        action('downloadurl', UUID=send, WFURL=text(url_ref), WFHTTPMethod='POST', WFHTTPBodyType='JSON',
+               WFHTTPHeaders=dictionary([('X-Oni-Device-Key', key_ref)]),
+               WFJSONValues=dictionary([('event_id', output_ref(digest, 'Hash')), ('message', msg_out)])),
         # No alert on success: a notice per transfer would be noise
     ]
     return workflow(actions, glyph=59446, color=4251333119, accepts_input=True, triggers=[notification_trigger()])
 
 
 SHORTCUTS = {
-    'oni-ket-noi-iphone.shortcut': pair_shortcut,
     'oni-gui-thong-bao-chuyen-khoan.shortcut': notify_shortcut,
 }
 

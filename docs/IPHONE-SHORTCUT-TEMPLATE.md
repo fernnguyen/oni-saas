@@ -1,5 +1,16 @@
 # Phím tắt mẫu ONI cho iPhone (thông báo chuyển khoản)
 
+**Cập nhật 2026-12-15: chỉ còn một Phím tắt**, "ONI – Gửi thông báo chuyển khoản" (`/shortcuts/oni-gui-thong-bao-chuyen-khoan.shortcut`,
+sinh bởi `scripts/shortcuts/build_shortcuts.py`). Nó mang sẵn trigger "Khi tôi nhận được thông báo từ" (chưa chọn app) và tự làm:
+
+- **Bấm ▶, chưa kết nối:** lấy link kết nối từ bộ nhớ tạm (nút "Sao chép link kết nối" trong ONI, cho người chỉ có iPhone) hoặc quét
+  mã QR "Kết nối iPhone", POST để lấy khoá, lưu `ONI/device.txt`, rồi gửi tin thử.
+- **Bấm ▶, đã kết nối:** gửi tin thử `ONI-KIEM-TRA-KET-NOI`, hiện "Kết nối thành công" hoặc lý do lỗi (kèm OK để kết nối lại).
+- **Tự động hoá chạy (có thông báo):** gửi thông báo tới ONI, im lặng. Chưa kết nối thì chỉ hiện một thông báo nhắc, không mở camera.
+
+Cài đặt › Đối soát tự động hướng dẫn 3 bước có nút Tiếp: tải phím tắt → chọn ngân hàng và kết nối → bật tự động hoá.
+Các mục dưới đây mô tả thiết kế cũ (hai Phím tắt) để tham khảo.
+
 Quyết định 2026-12-15: ONI phát hành Phím tắt mẫu cho mọi shop. Phím tắt mẫu **không chứa bí mật**: khoá thiết bị
 chỉ được tạo khi chủ shop quét mã kết nối, và được lưu trong một tệp trên iPhone.
 
