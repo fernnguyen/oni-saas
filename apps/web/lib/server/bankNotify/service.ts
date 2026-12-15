@@ -1,0 +1,322 @@
+import { createHash, randomBytes } from 'crypto'
+import type { IDataConnector, TransactionClient } from '@oni/adapters'
+import { extractRequestCodes } from '../paymentRequests/codes'
+import { gmt7, PaymentRequestError, supportsPaymentRequests } from '../paymentRequests/service'
+import { accountMatches, parseBankNotice } from './parser'
+
+/**
+ * iPhone Shortcut bank notifications — P2 of docs/IPHONE-SHORTCUT-PAYMENT-PLAN.md.
+ *
+ *  - The owner pairs a device with a one-time code (QR, 10 minutes). Only sha256(device key)
+ *    is stored; the key is returned once, to the Shortcut.
+ *  - The device key carries its shop id (`oni_dev.<shopId>.<secret>`) so the public ingest
+ *    endpoint can find the shop's database without a global lookup table.
+ *  - Every notification lands in `bank_signals` (the inbox). It is self-reported evidence:
+ *    P2 only matches it to a payment request as a *suggestion*; nothing is posted.
+ */
+
+export const PAIRING_TTL_MINUTES = 10
+export const MAX_DEVICES_PER_BRANCH = 5
+export const RATE_LIMIT_PER_MINUTE = 60
+export const MESSAGE_RETENTION_DAYS = 90
+const KEY_PREFIX = 'oni_dev'
+
+export const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
+
+export function generateDeviceKey(shopId: string) {
+  return `${KEY_PREFIX}.${shopId}.${randomBytes(32).toString('base64url')}`
+}
+
+/** Shop id embedded in a device key, or null when the key is malformed */
+export function shopIdFromDeviceKey(key: string): string | null {
+  const m = /^oni_dev\.([A-Za-z0-9-]{1,64})\.([A-Za-z0-9_-]{43})$/.exec(String(key || '').trim())
+  return m ? m[1] : null
+}
+
+type TxConnector = IDataConnector & { withTransaction: NonNullable<IDataConnector['withTransaction']> }
+function requireTx(connector: IDataConnector): TxConnector {
+  if (!supportsPaymentRequests(connector)) {
+    throw new PaymentRequestError(501, 'Kết nối dữ liệu hiện tại chưa hỗ trợ thiết bị báo tiền', 'unsupported_connector')
+  }
+  return connector
+}
+
+const minutesFromNow = (m: number) => gmt7(new Date(Date.now() + m * 60_000))
+
+async function activeDeviceCount(tx: TransactionClient, shopId: string) {
+  const [r] = await tx.query(
+    `SELECT count(*)::int AS n FROM bank_notify_devices WHERE tenant_id = $1 AND branch_id = $2 AND revoked_at IS NULL`,
+    [tx.tenantId ?? '', shopId],
+  )
+  return Number(r?.n || 0)
+}
+
+// ───────────────────────────── Pairing ─────────────────────────────
+
+export async function createPairing(
+  connector: IDataConnector,
+  input: { shopId: string; fundId: string; name: string; createdBy: string },
+) {
+  const c = requireTx(connector)
+  const name = input.name.trim().slice(0, 64)
+  if (!name) throw new PaymentRequestError(400, 'Đặt tên cho thiết bị')
+  return c.withTransaction(async (tx) => {
+    const tenantId = tx.tenantId ?? ''
+    const [fund] = await tx.query(
+      `SELECT id, name, type, account_number FROM payment_funds WHERE id = $1 AND tenant_id = $2 AND branch_id = $3`,
+      [input.fundId, tenantId, input.shopId],
+    )
+    if (!fund || fund.type !== 'bank' || !String(fund.account_number || '').trim()) {
+      throw new PaymentRequestError(400, 'Chọn quỹ ngân hàng đã có số tài khoản')
+    }
+    if ((await activeDeviceCount(tx, input.shopId)) >= MAX_DEVICES_PER_BRANCH) {
+      throw new PaymentRequestError(409, `Mỗi chi nhánh tối đa ${MAX_DEVICES_PER_BRANCH} thiết bị. Thu hồi bớt thiết bị cũ trước.`)
+    }
+    const code = randomBytes(24).toString('base64url')
+    const expiresAt = minutesFromNow(PAIRING_TTL_MINUTES)
+    await tx.query(
+      `INSERT INTO bank_notify_pairings (code_hash, tenant_id, branch_id, fund_id, name, created_by, expires_at, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::timestamp, $8::timestamp, $8::timestamp)`,
+      [sha256(code), tenantId, input.shopId, fund.id, name, input.createdBy, expiresAt, gmt7()],
+    )
+    return { code, expiresAt, fund: { id: fund.id, name: fund.name, account_tail: String(fund.account_number).slice(-4) } }
+  })
+}
+
+export async function completePairing(connector: IDataConnector, input: { shopId: string; code: string }) {
+  const c = requireTx(connector)
+  if (!/^[A-Za-z0-9_-]{32}$/.test(input.code || '')) return null
+  return c.withTransaction(async (tx) => {
+    const tenantId = tx.tenantId ?? ''
+    const now = gmt7()
+    const [p] = await tx.query(
+      `SELECT *, (expires_at > $4::timestamp) AS live FROM bank_notify_pairings
+        WHERE code_hash = $1 AND tenant_id = $2 AND branch_id = $3 FOR UPDATE`,
+      [sha256(input.code), tenantId, input.shopId, now],
+    )
+    if (!p || p.used_at || !p.live) return null
+    if ((await activeDeviceCount(tx, input.shopId)) >= MAX_DEVICES_PER_BRANCH) return null
+    const [fund] = await tx.query(`SELECT account_number FROM payment_funds WHERE id = $1 AND tenant_id = $2`, [p.fund_id, tenantId])
+
+    const deviceKey = generateDeviceKey(input.shopId)
+    const deviceId = `BND-${randomBytes(9).toString('base64url')}`
+    await tx.query(
+      `INSERT INTO bank_notify_devices (id, tenant_id, branch_id, fund_id, name, key_hash, created_by, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamp, $8::timestamp)`,
+      [deviceId, tenantId, input.shopId, p.fund_id, p.name, sha256(deviceKey), p.created_by, now],
+    )
+    await tx.query(
+      `UPDATE bank_notify_pairings SET used_at = $1::timestamp, device_id = $2, updated_at = $1::timestamp WHERE code_hash = $3 AND tenant_id = $4`,
+      [now, deviceId, p.code_hash, tenantId],
+    )
+    return { deviceKey, deviceId, name: p.name as string, accountTail: String(fund?.account_number || '').slice(-4) }
+  })
+}
+
+export async function listDevices(connector: IDataConnector, shopId: string) {
+  const c = requireTx(connector)
+  return c.withTransaction(async (tx) => {
+    const rows = await tx.query(
+      `SELECT d.id, d.name, d.fund_id, f.name AS fund_name, f.bank_name, right(COALESCE(f.account_number, ''), 4) AS account_tail,
+              d.created_at, d.last_seen_at, d.revoked_at, d.suspended_at, d.suspended_reason,
+              (SELECT count(*)::int FROM bank_signals s WHERE s.tenant_id = d.tenant_id AND s.device_id = d.id) AS signal_count
+         FROM bank_notify_devices d
+         LEFT JOIN payment_funds f ON f.id = d.fund_id AND f.tenant_id = d.tenant_id
+        WHERE d.tenant_id = $1 AND d.branch_id = $2
+        ORDER BY d.revoked_at NULLS FIRST, d.created_at DESC`,
+      [tx.tenantId ?? '', shopId],
+    )
+    return rows
+  })
+}
+
+export async function revokeDevice(connector: IDataConnector, shopId: string, deviceId: string, by: string) {
+  const c = requireTx(connector)
+  return c.withTransaction(async (tx) => {
+    const rows = await tx.query(
+      `UPDATE bank_notify_devices SET revoked_at = $4::timestamp, revoked_by = $5, updated_at = $4::timestamp
+        WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 AND revoked_at IS NULL RETURNING id`,
+      [tx.tenantId ?? '', shopId, deviceId, gmt7(), by],
+    )
+    if (!rows[0]) throw new PaymentRequestError(404, 'Thiết bị không tồn tại hoặc đã thu hồi')
+    return rows[0]
+  })
+}
+
+// ───────────────────────────── Ingest ─────────────────────────────
+
+export interface IngestBody {
+  event_id: string
+  app?: string
+  title?: string
+  message: string
+  received_at?: string
+}
+
+export type IngestOutcome =
+  | { http: 202; status: 'received'; signal_id: string; match_status: string; amount: number | null; match_reason: string | null; device_name: string }
+  | { http: 202; status: 'duplicate' | 'ignored'; reason?: string }
+  | { http: 400 | 401 | 409 | 422 | 429; status: 'error'; error: string }
+
+export function validateIngestBody(body: any): { ok: true; value: IngestBody } | { ok: false; error: string } {
+  if (!body || typeof body !== 'object') return { ok: false, error: 'Body phải là JSON object' }
+  const eventId = String(body.event_id ?? '')
+  if (!/^[A-Za-z0-9._:-]{8,100}$/.test(eventId)) return { ok: false, error: 'event_id phải dài 8–100 ký tự [A-Za-z0-9._:-]' }
+  if (typeof body.message !== 'string' || !body.message.trim()) return { ok: false, error: 'Thiếu message' }
+  if (body.message.length > 2000) return { ok: false, error: 'message tối đa 2000 ký tự' }
+  return {
+    ok: true,
+    value: {
+      event_id: eventId,
+      app: typeof body.app === 'string' ? body.app.slice(0, 40) : undefined,
+      title: typeof body.title === 'string' ? body.title.slice(0, 100) : undefined,
+      message: body.message,
+      received_at: typeof body.received_at === 'string' ? body.received_at.slice(0, 40) : undefined,
+    },
+  }
+}
+
+const UNAUTHORIZED: IngestOutcome = { http: 401, status: 'error', error: 'Unauthorized' }
+
+export async function ingestNotification(
+  connector: IDataConnector,
+  input: { shopId: string; deviceKey: string; body: IngestBody },
+): Promise<IngestOutcome> {
+  const c = requireTx(connector)
+  const keyHash = sha256(input.deviceKey)
+  const { body } = input
+
+  return c.withTransaction(async (tx) => {
+    const tenantId = tx.tenantId ?? ''
+    const now = gmt7()
+    const [device] = await tx.query(
+      `SELECT d.id, d.name, d.fund_id, d.revoked_at, d.suspended_at, f.account_number
+         FROM bank_notify_devices d
+         LEFT JOIN payment_funds f ON f.id = d.fund_id AND f.tenant_id = d.tenant_id
+        WHERE d.key_hash = $1 AND d.tenant_id = $2 AND d.branch_id = $3`,
+      [keyHash, tenantId, input.shopId],
+    )
+    // Same answer for unknown, revoked and suspended keys: nothing to learn by probing.
+    if (!device || device.revoked_at || device.suspended_at) return UNAUTHORIZED
+
+    const [rate] = await tx.query(
+      `SELECT count(*)::int AS n FROM bank_signals WHERE tenant_id = $1 AND device_id = $2 AND received_at > ($3::timestamp - interval '1 minute')`,
+      [tenantId, device.id, now],
+    )
+    if (Number(rate?.n || 0) >= RATE_LIMIT_PER_MINUTE) return { http: 429, status: 'error', error: 'Quá nhiều tin trong 1 phút' }
+
+    await tx.query(`UPDATE bank_notify_devices SET last_seen_at = $1::timestamp WHERE id = $2 AND tenant_id = $3`, [now, device.id, tenantId])
+
+    const parsed = parseBankNotice(body.message, { app: body.app, title: body.title })
+    // OTPs, promotions / reminders / failed transfers and money going out are dropped without storing their text.
+    if (!parsed.ok && (parsed.reason === 'otp' || parsed.reason === 'not_transaction')) {
+      return { http: 202, status: 'ignored', reason: parsed.reason }
+    }
+    if (parsed.ok && parsed.direction === 'out') return { http: 202, status: 'ignored', reason: 'outgoing' }
+    if (parsed.ok && !accountMatches(device.account_number, parsed.accountTail)) {
+      return { http: 422, status: 'error', error: 'Tài khoản trong tin không khớp tài khoản đã gắn với thiết bị' }
+    }
+
+    const signalId = `BSG-${randomBytes(9).toString('base64url')}`
+    const eventHash = sha256(body.event_id)
+    const payloadHash = sha256(body.message)
+
+    // Match: a live payment request whose ONI code is in the content → suggestion (P3 confirms)
+    let matchStatus = 'unmatched'
+    let requestId: string | null = null
+    let reason: string | null = parsed.ok ? null : `Không đọc được tin (${parsed.reason})`
+    if (parsed.ok) {
+      const fromContent = extractRequestCodes(parsed.content)
+      const codes = fromContent.length ? fromContent : extractRequestCodes(body.message)
+      if (codes.length) {
+        const [req] = await tx.query(
+          `SELECT id, code, amount, paid_amount, status FROM payment_requests
+            WHERE tenant_id = $1 AND branch_id = $2 AND code = ANY($3::varchar[]) AND status <> 'cancelled'
+            ORDER BY created_at DESC LIMIT 1`,
+          [tenantId, input.shopId, codes],
+        )
+        if (req) {
+          matchStatus = 'suggested'
+          requestId = req.id
+          const left = Math.max(0, Number(req.amount) - Number(req.paid_amount))
+          reason = `Khớp mã ${req.code}: báo ${parsed.amount.toLocaleString('vi-VN')}đ, yêu cầu còn ${left.toLocaleString('vi-VN')}đ`
+        } else {
+          reason = `Có mã ${codes[0]} nhưng không có yêu cầu thanh toán còn hiệu lực`
+        }
+      }
+      // Same money reported by another device a moment ago → do not count it twice
+      const [twin] = await tx.query(
+        `SELECT id FROM bank_signals
+          WHERE tenant_id = $1 AND branch_id = $2 AND device_id <> $3 AND amount = $4::numeric
+            AND COALESCE(content, '') = $5 AND received_at > ($6::timestamp - interval '5 minutes')
+          LIMIT 1`,
+        [tenantId, input.shopId, device.id, String(parsed.amount), parsed.content, now],
+      )
+      if (twin) {
+        matchStatus = 'possible_duplicate'
+        reason = `Có thể trùng với tin ${twin.id} từ thiết bị khác`
+      }
+    }
+
+    const inserted = await tx.query(
+      `INSERT INTO bank_signals
+         (tenant_id, id, branch_id, source, device_id, event_hash, payload_hash, app, bank, account_tail, direction, amount,
+          balance_after, content, bank_ref, occurred_at, parse_status, match_status, payment_request_id, match_reason, message, received_at)
+       VALUES ($1, $2, $3, 'iphone', $4, $5, $6, $7, $8, $9, $10, $11::numeric, $12::numeric, $13, $14, $15, $16, $17, $18, $19, $20, $21::timestamp)
+       ON CONFLICT (tenant_id, device_id, event_hash) DO NOTHING
+       RETURNING id`,
+      [tenantId, signalId, input.shopId, device.id, eventHash, payloadHash, body.app || null,
+        parsed.bank, parsed.ok ? parsed.accountTail : null, parsed.ok ? parsed.direction : null,
+        parsed.ok ? String(parsed.amount) : null, parsed.ok && parsed.balanceAfter !== null ? String(parsed.balanceAfter) : null,
+        parsed.ok ? parsed.content : null, parsed.ok ? parsed.bankRef : null, parsed.ok ? parsed.occurredAt : null,
+        parsed.ok ? 'ok' : 'failed', matchStatus, requestId, reason, body.message, now],
+    )
+    if (!inserted[0]) {
+      const [prev] = await tx.query(
+        `SELECT payload_hash FROM bank_signals WHERE tenant_id = $1 AND device_id = $2 AND event_hash = $3`,
+        [tenantId, device.id, eventHash],
+      )
+      return prev?.payload_hash === payloadHash
+        ? { http: 202, status: 'duplicate' }
+        : { http: 409, status: 'error', error: 'event_id đã dùng cho một tin khác' }
+    }
+    return {
+      http: 202, status: 'received', signal_id: signalId, match_status: matchStatus,
+      amount: parsed.ok ? parsed.amount : null, match_reason: reason, device_name: device.name,
+    }
+  })
+}
+
+export async function listSignals(
+  connector: IDataConnector,
+  shopId: string,
+  filter: { status?: string; limit?: number } = {},
+) {
+  const c = requireTx(connector)
+  return c.withTransaction(async (tx) => {
+    const tenantId = tx.tenantId ?? ''
+    // Retention: keep the numbers, drop the raw text after 90 days
+    await tx.query(
+      `UPDATE bank_signals SET message = NULL
+        WHERE tenant_id = $1 AND branch_id = $2 AND message IS NOT NULL AND received_at < ($3::timestamp - interval '${MESSAGE_RETENTION_DAYS} days')`,
+      [tenantId, shopId, gmt7()],
+    )
+    const params: unknown[] = [tenantId, shopId]
+    let where = 's.tenant_id = $1 AND s.branch_id = $2'
+    if (filter.status) { params.push(filter.status); where += ` AND s.match_status = $${params.length}` }
+    params.push(Math.min(200, Math.max(1, filter.limit ?? 50)))
+    return tx.query(
+      `SELECT s.id, s.source, s.device_id, d.name AS device_name, s.app, s.bank, s.account_tail, s.direction, s.amount,
+              s.balance_after, s.content, s.bank_ref, s.occurred_at, s.parse_status, s.match_status, s.payment_request_id,
+              r.code AS request_code, r.order_no AS request_order_no, r.customer_name AS request_customer_name,
+              s.match_reason, s.message, s.received_at
+         FROM bank_signals s
+         LEFT JOIN bank_notify_devices d ON d.id = s.device_id AND d.tenant_id = s.tenant_id
+         LEFT JOIN payment_requests r ON r.id = s.payment_request_id AND r.tenant_id = s.tenant_id
+        WHERE ${where}
+        ORDER BY s.received_at DESC
+        LIMIT $${params.length}`,
+      params,
+    )
+  })
+}

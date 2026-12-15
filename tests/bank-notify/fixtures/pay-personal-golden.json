@@ -1,0 +1,2645 @@
+{
+ "_source": "Captured from every parseBankNotification() call made by the pay-personal test suite (582 passing tests) at https://github.com/ptn1411/pay-personal @ 46242dfd7150ebb0f4c472bf39e334ac0d847113. MIT License, Copyright (c) 2026 Pay Personal Contributors. Synthetic sample data.",
+ "cases": [
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "So dien thoai +84988888888 chuyen tien thanh toan 50.000 VND ND: DH10",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 50000,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "DH10"
+   }
+  },
+  {
+   "sender": "Vietcombank",
+   "subject": "",
+   "text": "VCB: So du TK 0071001234567 +250,000VND. ND: Mua banh sinh nhat cake ORD5566",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "0071001234567",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Mua banh sinh nhat cake ORD5566"
+   }
+  },
+  {
+   "sender": "MBBank",
+   "subject": "",
+   "text": "TK 0123456789|GD: +1,500,000VND 26/11/26 15:00|SD: 12,000,000VND|ND: Cafe can ACB DH202699",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "MB",
+    "amount": 1500000,
+    "transaction_type": "credit",
+    "account_number": "0123456789",
+    "balance_after": 12000000,
+    "reference_code": null,
+    "description": "Cafe can ACB DH202699"
+   }
+  },
+  {
+   "sender": "Webhook",
+   "subject": "",
+   "text": "Agribank: 21:00 26/11/2026 Tài khoản 1900123456789: -20,000VND. Nội dung giao dịch: 777186-TPB;1234567890;NGUYEN VAN A chuyen tien. Số dư cuối: 56,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 20000,
+    "transaction_type": "debit",
+    "account_number": "1900123456789",
+    "balance_after": 56056,
+    "reference_code": "777186",
+    "description": "777186-TPB;1234567890;NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "Webhook",
+   "subject": "",
+   "text": "(TPBank): 26/11/26;21:00TK: xxxx4567890PS:+20.000VNDSD: 83.049VNDSD KHA DUNG: 83.049VNDND: TPB;1234567890;NGUYEN VAN A chuyen tienSO GD: 667ITC1260000011",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 20000,
+    "transaction_type": "credit",
+    "account_number": "xxxx4567890",
+    "balance_after": 83049,
+    "reference_code": "667ITC1260000011",
+    "description": "TPB;1234567890;NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "Webhook",
+   "subject": "",
+   "text": "(TPBank): 26/11/26;21:05TK: xxxx4567890PS:+150.000VNDSD: 233.049VNDSD KHA DUNG: 233.049VNDND: DH202699 thanh toan donSO GD: 667ITC1260000099",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 150000,
+    "transaction_type": "credit",
+    "account_number": "xxxx4567890",
+    "balance_after": 233049,
+    "reference_code": "667ITC1260000099",
+    "description": "DH202699 thanh toan don"
+   }
+  },
+  {
+   "sender": "Webhook",
+   "subject": "",
+   "text": "Agribank thông báoAgribank: 20:59 26/11/2026 Tài khoản 1900123456789: +20,000VND. Nội dung giao dịch: NGUYEN VAN A chuyen tien. Số dư cuối: 76,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 20000,
+    "transaction_type": "credit",
+    "account_number": "1900123456789",
+    "balance_after": 76056,
+    "reference_code": null,
+    "description": "NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "Iphone",
+   "subject": "",
+   "text": "Hóa đơn đã đến kỳ thanh toán Hóa đơn CTĐL Lâm Đồng (mã hóa đơn PC13EE0307424) tháng này của bạn là 284.416đ, giảm 20% so với tháng trước. Nếu chưa thanh toán, chạm để thanh toán ngay nhé!",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MoMo",
+   "subject": "",
+   "text": "Hoa don dien thang 12 cua ban la 350.000d. Han thanh toan 15/12/2026",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "MOMO",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "Iphone",
+   "subject": "",
+   "text": "Hóa đơn CTĐL Lâm Đồng tháng 12: 284.416đ",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MoMo",
+   "subject": "",
+   "text": "NGUYEN VAN A gửi yêu cầu chuyển tiền 150.000đ cho bạn",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "MOMO",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MoMo",
+   "subject": "",
+   "text": "MoMo: Tặng bạn thẻ quà 50.000đ khi thanh toán hóa đơn điện",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "MOMO",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MoMo",
+   "subject": "",
+   "text": "MoMo: Giao dịch thanh toán 284.416đ thất bại do không đủ số dư",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "MOMO",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "Iphone",
+   "subject": "",
+   "text": "MoMo: Bạn vừa nhận được 200.000đ từ NGUYEN VAN A. Lời nhắn: DH1024 thanh toan",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "MOMO",
+    "amount": 200000,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "DH1024 thanh toan"
+   }
+  },
+  {
+   "sender": "MoMo",
+   "subject": "",
+   "text": "Bạn vừa nhận được 284.416đ từ NGUYEN VAN A. Lời nhắn: thanh toan hoa don thang nay",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "MOMO",
+    "amount": 284416,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "thanh toan hoa don thang nay"
+   }
+  },
+  {
+   "sender": "Iphone",
+   "subject": "",
+   "text": "MoMo: Thanh toán thành công 284.416đ cho Hóa đơn CTĐL Lâm Đồng (mã hóa đơn PC13EE0307424)",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "MOMO",
+    "amount": 284416,
+    "transaction_type": "debit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "MoMo: Thanh toán thành công 284.416đ cho Hóa đơn CTĐL Lâm Đồng (mã hóa đơn PC13EE0307424)"
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "HOÀN 10% siêu thị, ẩm thực Xài thẻ TPBank Visa Debit mỗi ngày để được hoàn 10% - TỐI ĐA 130.000đ/ tháng khi chi tiêu siêu thị và nhà hàng trên toàn quốc nha! Khám phá ngay!",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "TPB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "VIB",
+   "subject": "",
+   "text": "Chi tiêu thẻ VIB Mastercard Debit hoàn tiền tối đa 500.000đ/kỳ sao kê. Đăng ký ngay!",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "VIB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "VPBank",
+   "subject": "",
+   "text": "Giảm 50.000đ cho đơn từ 200.000đ khi quét thẻ Visa Credit tại nhà hàng. Tham gia ngay!",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "VPB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "Chuyển tiền quốc tế phí chỉ từ 50.000đ, hạn mức tối đa 130.000đ/ tháng với thẻ TPBank Visa Debit",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "TPB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "(TPBank): 05/12/26;11:18 TK: xxxx6888 PS:-130.000VND SD: 5.000.000VND ND: Sieu thi Winmart",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 130000,
+    "transaction_type": "debit",
+    "account_number": "xxxx6888",
+    "balance_after": 5000000,
+    "reference_code": null,
+    "description": "Sieu thi Winmart"
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "Giao dịch thẻ TPBank Visa Debit thành công: -130.000 VND tại Co.opmart. SD khả dụng: 2.000.000 VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 130000,
+    "transaction_type": "debit",
+    "account_number": null,
+    "balance_after": 2000000,
+    "reference_code": null,
+    "description": "Giao dịch thẻ TPBank Visa Debit thành công: -130.000 VND tại Co.opmart. SD khả dụng: 2.000.000 VND"
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "Thanh toán thành công 130.000 VND bằng thẻ Visa Credit tại Co.opmart",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 130000,
+    "transaction_type": "debit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Thanh toán thành công 130.000 VND bằng thẻ Visa Credit tại Co.opmart"
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "TPBank: Tài khoản xxxx6888 vừa nhận hoàn tiền +130.000đ chương trình Visa Debit. SD: 5.130.000đ",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 130000,
+    "transaction_type": "credit",
+    "account_number": "xxxx6888",
+    "balance_after": 5130000,
+    "reference_code": null,
+    "description": "TPBank: Tài khoản xxxx6888 vừa nhận hoàn tiền +130.000đ chương trình Visa Debit. SD: 5.130.000đ"
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "(TPBank): 05/12/26;11:20 TK: xxxx6888 PS:+130.000VND SD: 5.130.000VND ND: hoan 10% tien an trua",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 130000,
+    "transaction_type": "credit",
+    "account_number": "xxxx6888",
+    "balance_after": 5130000,
+    "reference_code": null,
+    "description": "hoan 10% tien an trua"
+   }
+  },
+  {
+   "sender": "Vietinbank",
+   "subject": "Vietinbank",
+   "text": "Tin biến động số dư\nThời gian: 01/12/2026 09:00\nTài khoản: 102000123456\nGiao dịch: +100,000 VND\nSố dư hiện tại: 1,500,000 VND\nNội dung: 244DEMO0001 NGUYEN VAN A chuyen tien",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ICB",
+    "amount": 100000,
+    "transaction_type": "credit",
+    "account_number": "102000123456",
+    "balance_after": 1500000,
+    "reference_code": null,
+    "description": "244DEMO0001 NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "Vietcombank",
+   "subject": "Vietcombank",
+   "text": "Thông báo VCB\nSố dư TK VCB 0071000123456 +150,000 VND lúc 01-12-2026 09:05:00. Số dư 2,500,000 VND. Ref 9900VCBDEMO01.DH1001.20261201.090500.19001234567.NGUYEN VAN B.970426",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 150000,
+    "transaction_type": "credit",
+    "account_number": "0071000123456",
+    "balance_after": 2500000,
+    "reference_code": "9900VCBDEMO01",
+    "description": "DH1001"
+   }
+  },
+  {
+   "sender": "Vietcombank",
+   "subject": "",
+   "text": "Số dư TK VCB 0071001234567 +50,000 VND lúc 01-12-2026 09:10:00. Số dư 1,250,000 VND. Ref 02009704369988.DH1002 thanh toan don",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 50000,
+    "transaction_type": "credit",
+    "account_number": "0071001234567",
+    "balance_after": 1250000,
+    "reference_code": "02009704369988",
+    "description": "DH1002 thanh toan don"
+   }
+  },
+  {
+   "sender": "Vietcombank",
+   "subject": "",
+   "text": "Số dư TK VCB 0071000123456 +200,000 VND lúc 01-12-2026 09:15:00. Số dư 2,700,000 VND. Ref MBVCB.12345678901.6307BFTVGLFQJZ74.DH1003.CT tu 1012345678 NGUYEN VAN A toi 0071000123456",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 200000,
+    "transaction_type": "credit",
+    "account_number": "0071000123456",
+    "balance_after": 2700000,
+    "reference_code": "6307BFTVGLFQJZ74",
+    "description": "DH1003"
+   }
+  },
+  {
+   "sender": "Ngân hàng",
+   "subject": "+ 100,000 ₫",
+   "text": "+ 100,000 ₫\nTài khoản: 10****99\nSố dư: 500,000 ₫\nthanh toan demo",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "OTHER",
+    "amount": 100000,
+    "transaction_type": "credit",
+    "account_number": "10****99",
+    "balance_after": 500000,
+    "reference_code": null,
+    "description": "thanh toan demo"
+   }
+  },
+  {
+   "sender": "Cake",
+   "subject": "",
+   "text": "Bạn vừa nhận được 75.000 ₫. Nội dung: DH7788 thanh toan",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "CAKE",
+    "amount": 75000,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "DH7788 thanh toan"
+   }
+  },
+  {
+   "sender": "CAKE BANK",
+   "subject": "Thông báo biến động số dư",
+   "text": "Số dư tài khoản Quỹ chi tiêu vừa giảm 20.000 . Nội dung: chuyển tiền tới VPBank. Số dư hiện tại của tài khoản Quỹ chi tiêu là 1.000.000 đ",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "CAKE",
+    "amount": 20000,
+    "transaction_type": "debit",
+    "account_number": "Quỹ chi tiêu",
+    "balance_after": 1000000,
+    "reference_code": null,
+    "description": "chuyển tiền tới VPBank"
+   }
+  },
+  {
+   "sender": "CAKE BANK",
+   "subject": "Thông báo biến động số dư",
+   "text": "Số dư tài khoản Quỹ vận hành vừa tăng 50.000 đ. Nội dung: nhận tiền từ VPBank. Số dư hiện tại của tài khoản Quỹ vận hành là 2.000.000 đ",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "CAKE",
+    "amount": 50000,
+    "transaction_type": "credit",
+    "account_number": "Quỹ vận hành",
+    "balance_after": 2000000,
+    "reference_code": null,
+    "description": "nhận tiền từ VPBank"
+   }
+  },
+  {
+   "sender": "CAKE BANK",
+   "subject": "Thông báo biến động số dư",
+   "text": "Số dư tài khoản Quỹ chi tiêu vừa giảm 100.000 . Nội dung: chuyển tiền Chuyen khoan tu Cake. Số dư hiện tại của tài khoản Quỹ chi tiêu là 900.000 đ",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "CAKE",
+    "amount": 100000,
+    "transaction_type": "debit",
+    "account_number": "Quỹ chi tiêu",
+    "balance_after": 900000,
+    "reference_code": null,
+    "description": "chuyển tiền Chuyen khoan tu Cake"
+   }
+  },
+  {
+   "sender": "CAKE BANK",
+   "subject": "Thông báo biến động số dư",
+   "text": "Số dư tài khoản của bạn vừa tăng 50.000 đ. Nội dung: nhận tiền từ VPBank. Số dư hiện tại của tài khoản thanh toán là 500.000 đ",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "CAKE",
+    "amount": 50000,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": 500000,
+    "reference_code": null,
+    "description": "nhận tiền từ VPBank"
+   }
+  },
+  {
+   "sender": "CAKE BANK",
+   "subject": "Thông báo biến động số dư",
+   "text": "Số dư tài khoản Quỹ dự phòng vừa giảm 200.000 . Nội dung: chuyển tiền tới VPBank. Số dư hiện tại của tài khoản Quỹ dự phòng là 3.000.000 đ",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "CAKE",
+    "amount": 200000,
+    "transaction_type": "debit",
+    "account_number": "Quỹ dự phòng",
+    "balance_after": 3000000,
+    "reference_code": null,
+    "description": "chuyển tiền tới VPBank"
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10203040(VND) + 250,000 luc 09:15 03/12/2026. So du 15,250,000. GD: CONG TY CO PHAN CONG NGHE PHAN MEM MAU VIET CK, 990011223344-09001112223-AUTO1A2B3C",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 15250000,
+    "reference_code": "990011223344",
+    "description": "CONG TY CO PHAN CONG NGHE PHAN MEM MAU VIET CK, 990011223344-09001112223-AUTO1A2B3C"
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10203040(VND) + 250,000 luc 18:30 02/12/2026. So du 15,000,000. GD: AUTO9F8E7D6C5B GD 1122IBT9xYZ000AB 021226-18:30:45",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 15000000,
+    "reference_code": "1122IBT9xYZ000AB",
+    "description": "AUTO9F8E7D6C5B GD 1122IBT9xYZ000AB 021226-18:30:45"
+   }
+  },
+  {
+   "sender": "Kiểm tra trực tiếp",
+   "subject": "Kiểm tra trực tiếp",
+   "text": "ACB: TK 10203040(VND) + 250,000 luc 09:15 03/12/2026. So du 15,250,000. GD: 990011223344-09001112223-AUTO1A2B3C",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 15250000,
+    "reference_code": "990011223344",
+    "description": "990011223344-09001112223-AUTO1A2B3C"
+   }
+  },
+  {
+   "sender": "MacroDroid",
+   "subject": "",
+   "text": "ACB: TK 10203040(VND) + 250000 luc 09:15 03/12/2026. So du 15,250,000. GD: DH1024",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 15250000,
+    "reference_code": null,
+    "description": "DH1024"
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10203040(VND) - 150,000 luc 09:15 03/12/2026. So du 15,100,000. GD: CHUYEN KHOAN +999,000 VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 150000,
+    "transaction_type": "debit",
+    "account_number": "10203040",
+    "balance_after": 15100000,
+    "reference_code": null,
+    "description": "CHUYEN KHOAN +999,000 VND"
+   }
+  },
+  {
+   "sender": "Thông báo điện thoại",
+   "subject": "",
+   "text": "ACB: TK 26420041(VND) + 360,000 luc 20:57 08/12/2026. So du 43,914,325. GD: 160925989257 0377733251 AUTO8B3A8C4886 GD 6342BIDVELQ4BYZI 081226-20:57:27",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 360000,
+    "transaction_type": "credit",
+    "account_number": "26420041",
+    "balance_after": 43914325,
+    "reference_code": "6342BIDVELQ4BYZI",
+    "description": "160925989257 0377733251 AUTO8B3A8C4886 GD 6342BIDVELQ4BYZI 081226-20:57:27"
+   }
+  },
+  {
+   "sender": "Thông báo điện thoại",
+   "subject": "",
+   "text": "ACB: TK 26420041(VND) + 360,000 luc 20:57 08/12/2026 So du 43,914,325. GD: 160925989257 0377733251 AUTO8B3A8C4886 GD 6342BIDVELQ4BYZI 081226-20:57:27",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 360000,
+    "transaction_type": "credit",
+    "account_number": "26420041",
+    "balance_after": 43914325,
+    "reference_code": "6342BIDVELQ4BYZI",
+    "description": "160925989257 0377733251 AUTO8B3A8C4886 GD 6342BIDVELQ4BYZI 081226-20:57:27"
+   }
+  },
+  {
+   "sender": "Thông báo điện thoại",
+   "subject": "",
+   "text": "ACB: TK 26420041(VND) + 360,000 luc 20:57 08/12/2026 So du 43,914,325 GD: 160925989257 THANH TOAN 360000 VND AUTO8B3A8C4886",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 360000,
+    "transaction_type": "credit",
+    "account_number": "26420041",
+    "balance_after": 43914325,
+    "reference_code": null,
+    "description": "160925989257 THANH TOAN 360000 VND AUTO8B3A8C4886"
+   }
+  },
+  {
+   "sender": "MacroDroid",
+   "subject": "",
+   "text": "Thông báo biến động số dư\nACB: TK 26420041 + 360,000 luc 20:57 08/12/2026. So du 43,914,325. GD: 160925989257 0377733251 AUTO8B3A8C4886 GD 6342BIDVELQ4BYZI 081226-20:57:27",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 360000,
+    "transaction_type": "credit",
+    "account_number": "26420041",
+    "balance_after": 43914325,
+    "reference_code": "6342BIDVELQ4BYZI",
+    "description": "160925989257 0377733251 AUTO8B3A8C4886 GD 6342BIDVELQ4BYZI 081226-20:57:27"
+   }
+  },
+  {
+   "sender": "Thông báo điện thoại",
+   "subject": "",
+   "text": "TK 26420041 + 360,000 luc 20:57 08/12/2026 So du 43,914,325. GD: 160925989257 0377733251 AUTO8B3A8C4886",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "OTHER",
+    "amount": 360000,
+    "transaction_type": "credit",
+    "account_number": "26420041",
+    "balance_after": 43914325,
+    "reference_code": "160925989257",
+    "description": "TK 26420041 + 360,000 luc 20:57 08/12/2026 So du 43,914,325. GD: 160925989257 0377733251 AUTO8B3A8C4886"
+   }
+  },
+  {
+   "sender": "SHB SAHA",
+   "subject": "",
+   "text": "⚡ Flash sale thứ Sáu, săn vé máy bay giá mê ly Giảm đến 1.000.000 đồng/đơn",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "SHB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MB Bank",
+   "subject": "",
+   "text": "🔑 Mở khóa vận mệnh với Thần số học! Ngày sinh, tên gọi của bạn ẩn chứa điều gì? Xem ngay báo cáo Thần số học",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "MB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MB Bank",
+   "subject": "",
+   "text": "⭐ Vào App, nhận quà khi chuyển khoản từ 100.000 VNĐ để nhận tới 50K điểm Starpoint. 👉 Chuyển khoản ngay",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "MB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "SHB SAHA",
+   "subject": "",
+   "text": "SHB THÔNG BÁO NÂNG CẤP HỆ THỐNG! Quý khách vui lòng đọc kỹ thông tin để không bị gián đoạn giao dịch!",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "SHB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MB Bank",
+   "subject": "",
+   "text": "TK 0912345678|GD: +100,000VND 10/12/26 08:40|SD: 5,100,000VND|ND: DH1024 nhan qua flash sale",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "MB",
+    "amount": 100000,
+    "transaction_type": "credit",
+    "account_number": "0912345678",
+    "balance_after": 5100000,
+    "reference_code": null,
+    "description": "DH1024 nhan qua flash sale"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "Mã OTP 123456 cho giao dịch VND1234000",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "HSBC",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "Giao dịch VND1234000 tại LOTTE bị từ chối",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "HSBC",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "HSBC Vietnam",
+   "subject": "Giao dịch thẻ tín dụng",
+   "text": "Thẻ tín dụng X9999 đã thực hiện giao dịch VND1,234,000 tại Demo Merchant  Ha ngày 01/01/2026. Dư nợ hiện tại trên thẻ là VND5,000,000 và hạn mức khả dụng là VND45,000,000",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 1234000,
+    "transaction_type": "debit",
+    "account_number": "X9999",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Demo Merchant"
+   }
+  },
+  {
+   "sender": "HSBC Vietnam",
+   "subject": "Giao dịch thẻ tín dụng",
+   "text": "Thẻ tín dụng X9999 đã thực hiện giao dịch VND250,000 tại Sample Shop     HA ngày 02/01/2026. Dư nợ hiện tại trên thẻ là VND5,250,000 và hạn mức khả dụng là VND44,750,000",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 250000,
+    "transaction_type": "debit",
+    "account_number": "X9999",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Sample Shop"
+   }
+  },
+  {
+   "sender": "HSBC Vietnam",
+   "subject": "Giao dịch thẻ tín dụng",
+   "text": "Thẻ tín dụng XXXX6789 của Quý khách đã thực hiện giao dịch VND1,234,000 tại LOTTE ngày 06/12/2026.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 1234000,
+    "transaction_type": "debit",
+    "account_number": "XXXX6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC Vietnam",
+   "subject": "Giao dịch thẻ tín dụng",
+   "text": "The 4123****9876 da thanh toan VND 120000 tai SHOP ngay 31-02-2026 |ND: DH1024",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 120000,
+    "transaction_type": "debit",
+    "account_number": "4123****9876",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "DH1024"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "Thẻ XXXX1234 giao dịch VND200,000 đang chờ xác nhận",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "HSBC",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "OTP: 123456 cho giao dịch VND200,000 thẻ XXXX1234",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "HSBC",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: Thẻ tín dụng HSBC của Quý khách số XXXX6789 vừa được sử dụng tại LOTTE với số tiền 1,234,000 VND lúc 14:00 10/12/2026.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 1234000,
+    "transaction_type": "debit",
+    "account_number": "XXXX6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: The tin dung HSBC cua Quy khach so XXXX6789 vua duoc su dung tai LOTTE voi so tien 1,234,000 VND luc 14:00 10/12/2026.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 1234000,
+    "transaction_type": "debit",
+    "account_number": "XXXX6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: Giao dịch thanh toán bằng thẻ tín dụng XXXX6789 tại LOTTE, số tiền 125,000 VND ngày 10/12/2026.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 125000,
+    "transaction_type": "debit",
+    "account_number": "XXXX6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: Your credit card ending XXXX6789 was charged VND 125,000 at LOTTE on 10/12/2026.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 125000,
+    "transaction_type": "debit",
+    "account_number": "XXXX6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "Your card ****6789 has been charged 150,000 VND at LOTTE.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 150000,
+    "transaction_type": "debit",
+    "account_number": "****6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: Hoàn tiền giao dịch thanh toán bằng thẻ tín dụng XXXX6789 tại LOTTE, số tiền 125,000 VND.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 125000,
+    "transaction_type": "credit",
+    "account_number": "XXXX6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: Giao dịch thanh toán bằng thẻ tín dụng XXXX6789 tại LOTTE, số tiền +125,000 VND.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 125000,
+    "transaction_type": "credit",
+    "account_number": "XXXX6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: TK 0001234567 -125,000 VND luc 10:00 10/12/2026. Noi dung: LOTTE.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 125000,
+    "transaction_type": "debit",
+    "account_number": "0001234567",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: Giao dịch thanh toán bằng thẻ tín dụng XXXX6789 tại LOTTE, số tiền 125,000 VND bị từ chối.",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "HSBC",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: Your card ending XXXX6789 was charged VND 125,000 at LOTTE. Transaction declined.",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "HSBC",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: Thẻ tín dụng XXXX6789 đã thực hiện giao dịch tại LOTTE với số tiền VND 125,000.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 125000,
+    "transaction_type": "debit",
+    "account_number": "XXXX6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: Thanh toán bằng thẻ XXXX6789 tại LOTTE, số tiền 125,000 VND.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 125000,
+    "transaction_type": "debit",
+    "account_number": "XXXX6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: Card ending in XXXX6789 was charged VND 125,000 at LOTTE. Payment refunded.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 125000,
+    "transaction_type": "credit",
+    "account_number": "XXXX6789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "HSBC: TK 0001234567, số tiền 125,000 VND. ND: Giao dịch thanh toán bằng thẻ tín dụng XXXX6789 tại LOTTE.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "HSBC",
+    "amount": 125000,
+    "transaction_type": "credit",
+    "account_number": "0001234567",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Giao dịch thanh toán bằng thẻ tín dụng XXXX6789 tại LOTTE"
+   }
+  },
+  {
+   "sender": "HSBC",
+   "subject": "",
+   "text": "Mã giao dịch VND123456",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "HSBC",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10203040 +320.000 VND ND: DH5566",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 320000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MBBank",
+   "subject": "",
+   "text": "TK 0123456789|GD: +500,000VND|ND: DH7777 thanh toan",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "MB",
+    "amount": 500000,
+    "transaction_type": "credit",
+    "account_number": "0123456789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "DH7777 thanh toan"
+   }
+  },
+  {
+   "sender": "Webhook",
+   "subject": "",
+   "text": "Agribank: 21:00 26/11/2026 Tài khoản 1900123456789: -20,000VND. Nội dung giao dịch: 777186-TPB;1234567890;NGUYEN VAN A chuyen tien. Số dư cuối: 56,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 20000,
+    "transaction_type": "debit",
+    "account_number": "1900123456789",
+    "balance_after": 56056,
+    "reference_code": "777186",
+    "description": "777186-TPB;1234567890;NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "Webhook",
+   "subject": "",
+   "text": "(TPBank): 26/11/26;21:00TK: xxxx4567890PS:+20.000VNDSD: 83.049VNDSD KHA DUNG: 83.049VNDND: TPB;1234567890;NGUYEN VAN A chuyen tienSO GD: 667ITC1260000011",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 20000,
+    "transaction_type": "credit",
+    "account_number": "xxxx4567890",
+    "balance_after": 83049,
+    "reference_code": "667ITC1260000011",
+    "description": "TPB;1234567890;NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "Webhook",
+   "subject": "",
+   "text": "Agribank: 20:59 26/11/2026 Tài khoản 1900123456789: +20,000VND. Nội dung giao dịch: NGUYEN VAN A chuyen tien. Số dư cuối: 76,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 20000,
+    "transaction_type": "credit",
+    "account_number": "1900123456789",
+    "balance_after": 76056,
+    "reference_code": null,
+    "description": "NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "Webhook",
+   "subject": "",
+   "text": "Agribank: 20:56 26/11/2026 Tài khoản 1900123456789: -10,000VND. Nội dung giao dịch: 978591-TPB;1234567890;NGUYEN VAN A chuyen tien. Số dư cuối: 66,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 10000,
+    "transaction_type": "debit",
+    "account_number": "1900123456789",
+    "balance_after": 66056,
+    "reference_code": "978591",
+    "description": "978591-TPB;1234567890;NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "iPhone Shortcuts",
+   "subject": "iPhone Shortcuts",
+   "text": "Agribank: 21:05 26/11/2026 Tài khoản 1900123456789: +50,000VND. Nội dung giao dịch: DH9988 thanh toan. Số dư cuối: 106,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 50000,
+    "transaction_type": "credit",
+    "account_number": "1900123456789",
+    "balance_after": 106056,
+    "reference_code": null,
+    "description": "DH9988 thanh toan"
+   }
+  },
+  {
+   "sender": "iPhone Shortcuts",
+   "subject": "iPhone Shortcuts",
+   "text": "Agribank: 21:00 26/11/2026 Tài khoản 1900123456789: -20,000VND. Nội dung giao dịch: 777186-TPB;1234567890;NGUYEN VAN A chuyen tien. Số dư cuối: 56,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 20000,
+    "transaction_type": "debit",
+    "account_number": "1900123456789",
+    "balance_after": 56056,
+    "reference_code": "777186",
+    "description": "777186-TPB;1234567890;NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "iPhone Shortcuts",
+   "subject": "iPhone Shortcuts",
+   "text": "(TPBank): 26/11/26;21:00TK: xxxx4567890PS:+20.000VNDSD: 83.049VNDSD KHA DUNG: 83.049VNDND: TPB;1234567890;NGUYEN VAN A chuyen tienSO GD: 667ITC1260000011",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 20000,
+    "transaction_type": "credit",
+    "account_number": "xxxx4567890",
+    "balance_after": 83049,
+    "reference_code": "667ITC1260000011",
+    "description": "TPB;1234567890;NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "iPhone Shortcuts",
+   "subject": "iPhone Shortcuts",
+   "text": "Agribank: 20:59 26/11/2026 Tài khoản 1900123456789: +20,000VND. Nội dung giao dịch: NGUYEN VAN A chuyen tien. Số dư cuối: 76,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 20000,
+    "transaction_type": "credit",
+    "account_number": "1900123456789",
+    "balance_after": 76056,
+    "reference_code": null,
+    "description": "NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "iPhone Shortcuts",
+   "subject": "iPhone Shortcuts",
+   "text": "Agribank: 20:56 26/11/2026 Tài khoản 1900123456789: -10,000VND. Nội dung giao dịch: 978591-TPB;1234567890;NGUYEN VAN A chuyen tien. Số dư cuối: 66,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 10000,
+    "transaction_type": "debit",
+    "account_number": "1900123456789",
+    "balance_after": 66056,
+    "reference_code": "978591",
+    "description": "978591-TPB;1234567890;NGUYEN VAN A chuyen tien"
+   }
+  },
+  {
+   "sender": "Iphone",
+   "subject": "",
+   "text": "Hóa đơn đã đến kỳ thanh toán Hóa đơn CTĐL Lâm Đồng (mã hóa đơn PC13EE0307424) tháng này của bạn là 284.416đ, giảm 20% so với tháng trước. Nếu chưa thanh toán, chạm để thanh toán ngay nhé!",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "Vietcombank",
+   "subject": "Vietcombank",
+   "text": "Thông báo VCB\nSố dư TK VCB 0071000123456 +150,000 VND lúc 01-12-2026 09:05:00. Số dư 2,500,000 VND. Ref 9900VCBDEMO01.DH1001.20261201.090500.19001234567.NGUYEN VAN B.970426",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 150000,
+    "transaction_type": "credit",
+    "account_number": "0071000123456",
+    "balance_after": 2500000,
+    "reference_code": "9900VCBDEMO01",
+    "description": "DH1001"
+   }
+  },
+  {
+   "sender": "VCB Digibank",
+   "subject": "Thông báo VCB",
+   "text": "Thông báo VCB\nSố dư TK VCB 0071000123456 +150,000 VND lúc 01-12-2026 09:05:00. Số dư 2,500,000 VND. Ref 9900VCBDEMO01.DH1005.20261201.090500.19001234567.NGUYEN VAN B.970426",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 150000,
+    "transaction_type": "credit",
+    "account_number": "0071000123456",
+    "balance_after": 2500000,
+    "reference_code": "9900VCBDEMO01",
+    "description": "DH1005"
+   }
+  },
+  {
+   "sender": "TPBank Mobile",
+   "subject": "Biến động số dư",
+   "text": "Biến động số dư\n01/12/26;09:15 TK: xxxx9999 PS:+25.000VND SD: 1.025.000VND ND: DH1006 SO GD: 667DEMO126000088",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 25000,
+    "transaction_type": "credit",
+    "account_number": "xxxx9999",
+    "balance_after": 1025000,
+    "reference_code": "667DEMO126000088",
+    "description": "DH1006"
+   }
+  },
+  {
+   "sender": "Vietcombank",
+   "subject": "",
+   "text": "SD TK 0071000123456 +30,000VND 01/12/2026 09:20. Ref 9988AA.DH1007",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 30000,
+    "transaction_type": "credit",
+    "account_number": "0071000123456",
+    "balance_after": null,
+    "reference_code": "9988AA",
+    "description": "DH1007"
+   }
+  },
+  {
+   "sender": "Vietcombank",
+   "subject": "Vietcombank",
+   "text": "TK 0071000123456 +45,000 trong ngay 01-12-2026. ND: DH1008",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 45000,
+    "transaction_type": "credit",
+    "account_number": "0071000123456",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "DH1008"
+   }
+  },
+  {
+   "sender": "Fixture",
+   "subject": "",
+   "text": "Unknown",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10000099(VND) + 250,000 luc 09:15 03/12/2026. So du 12,345,000. GD: NGUYEN VAN X CHUYEN TIEN DH1024",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "10000099",
+    "balance_after": 12345000,
+    "reference_code": null,
+    "description": "NGUYEN VAN X CHUYEN TIEN DH1024"
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "(TPBank): 26/11/26;21:00TK: xxxx1000099PS:+20.000VNDSD: 12.345VNDND: NGUYEN VAN X CK ORD9988SO GD: 667ITC1260000011",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 20000,
+    "transaction_type": "credit",
+    "account_number": "xxxx1000099",
+    "balance_after": 12345,
+    "reference_code": "667ITC1260000011",
+    "description": "NGUYEN VAN X CK ORD9988"
+   }
+  },
+  {
+   "sender": "Agribank",
+   "subject": "",
+   "text": "Agribank: 21:00 26/11/2026 Tài khoản 1000000000077: +120,000VND. Nội dung giao dịch: NGUYEN VAN X SDT 1000000077 thanh toan PAY5566. Số dư cuối: 12,345,000VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 120000,
+    "transaction_type": "credit",
+    "account_number": "1000000000077",
+    "balance_after": 12345000,
+    "reference_code": null,
+    "description": "NGUYEN VAN X SDT 1000000077 thanh toan PAY5566"
+   }
+  },
+  {
+   "sender": "Vietcombank",
+   "subject": "",
+   "text": "Vietcombank: So du TK 1000000000077 +500,000 VND luc 09/12/2026 10:15:00. So du cuoi 12,345,000 VND. ND: MBVCB.12345678901.6307BFTVG999.DH202601.CT tu 10000099 NGUYEN VAN X toi 1000000000077",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 500000,
+    "transaction_type": "credit",
+    "account_number": "1000000000077",
+    "balance_after": 12345000,
+    "reference_code": null,
+    "description": "MBVCB.12345678901.6307BFTVG999.DH202601.CT tu 10000099 NGUYEN VAN X toi 1000000000077"
+   }
+  },
+  {
+   "sender": "Techcombank",
+   "subject": "",
+   "text": "Techcombank: TK 10000000000077 +350,000 VND luc 09/12/2026 11:20. So du 1,234,500 VND. ND: NGUYEN VAN X CHUYEN TIEN ORD1234 +84900000088",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TCB",
+    "amount": 350000,
+    "transaction_type": "credit",
+    "account_number": "10000000000077",
+    "balance_after": 1234500,
+    "reference_code": null,
+    "description": "NGUYEN VAN X CHUYEN TIEN ORD1234 +84900000088"
+   }
+  },
+  {
+   "sender": "MBBank",
+   "subject": "",
+   "text": "MBBank: TK 1000000000077|GD: +180,000 VND 09/12/26 14:30|SD: 1,234,500 VND|ND: NGUYEN VAN X DON HANG HD8899",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "MB",
+    "amount": 180000,
+    "transaction_type": "credit",
+    "account_number": "1000000000077",
+    "balance_after": 1234500,
+    "reference_code": null,
+    "description": "NGUYEN VAN X DON HANG HD8899"
+   }
+  },
+  {
+   "sender": "BIDV",
+   "subject": "",
+   "text": "BIDV: TK 10000000000077 tai BIDV +750,000VND vao 09/12/2026 15:05. So du: 12,345,000VND. ND: NGUYEN VAN X CK PAY4455",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "BIDV",
+    "amount": 750000,
+    "transaction_type": "credit",
+    "account_number": "10000000000077",
+    "balance_after": 12345000,
+    "reference_code": null,
+    "description": "NGUYEN VAN X CK PAY4455"
+   }
+  },
+  {
+   "sender": "VietinBank",
+   "subject": "",
+   "text": "VietinBank: 09/12/2026 16:00|TK:100000000077|GD:+990,000VND|SDC:12,345,000VND|ND: NGUYEN VAN X THANH TOAN BILL7788 SDT 1000000077",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ICB",
+    "amount": 990000,
+    "transaction_type": "credit",
+    "account_number": "100000000077",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "NGUYEN VAN X THANH TOAN BILL7788 SDT 1000000077"
+   }
+  },
+  {
+   "sender": "VPBank",
+   "subject": "",
+   "text": "VPBank: TK 100000000077 nhan +420,000 VND luc 16:15 09/12/2026. So du: 1,234,500 VND. Noi dung: NGUYEN VAN X thanh toan INV3344",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VPB",
+    "amount": 420000,
+    "transaction_type": "credit",
+    "account_number": "100000000077",
+    "balance_after": 1234500,
+    "reference_code": null,
+    "description": "NGUYEN VAN X thanh toan INV3344"
+   }
+  },
+  {
+   "sender": "Sacombank",
+   "subject": "",
+   "text": "Sacombank: TK 100000000077 +150.000 VND luc 09/12/2026 17:10. So du kha dung: 1.234.500 VND. Noi dung: NGUYEN VAN X chuyen tien AUTO9012",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "STB",
+    "amount": 150000,
+    "transaction_type": "credit",
+    "account_number": "100000000077",
+    "balance_after": 1234500,
+    "reference_code": null,
+    "description": "NGUYEN VAN X chuyen tien AUTO9012"
+   }
+  },
+  {
+   "sender": "VIB",
+   "subject": "",
+   "text": "VIB: TK 100000000000077 -85,000 VND luc 09/12/2026 18:00. So du: 1,234,500 VND. ND: NGUYEN VAN X thanh toan DH5500",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VIB",
+    "amount": 85000,
+    "transaction_type": "debit",
+    "account_number": "100000000000077",
+    "balance_after": 1234500,
+    "reference_code": null,
+    "description": "NGUYEN VAN X thanh toan DH5500"
+   }
+  },
+  {
+   "sender": "Cake",
+   "subject": "",
+   "text": "Cake: Tai khoan 1000000077 +65,000đ luc 09/12/2026 19:20. So du hien tai: 1,234,500đ. Loi nhan: NGUYEN VAN X ORD7711",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "CAKE",
+    "amount": 65000,
+    "transaction_type": "credit",
+    "account_number": "1000000077",
+    "balance_after": 1234500,
+    "reference_code": null,
+    "description": "NGUYEN VAN X ORD7711"
+   }
+  },
+  {
+   "sender": "TPB",
+   "subject": "",
+   "text": "TPBank: +50.000 VND vao TK 69238686888. Noi dung: DH1001",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 50000,
+    "transaction_type": "credit",
+    "account_number": "69238686888",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "DH1001"
+   }
+  },
+  {
+   "sender": "ShopeePay",
+   "subject": "",
+   "text": "Ví đối tác báo hoàn tất thu hộ 185k cho đơn DH2026",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "TPB",
+   "subject": "",
+   "text": "TPBank: +120.000 VND vao TK 69238686888. Noi dung: RACE01 dot 1",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 120000,
+    "transaction_type": "credit",
+    "account_number": "69238686888",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "RACE01 dot 1"
+   }
+  },
+  {
+   "sender": "WalletX",
+   "subject": "",
+   "text": "Ví thông báo hạn mức chi tiêu 300.000đ đang chờ xác thực OTP",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "TPB",
+   "subject": "",
+   "text": "TPBank: +80.000 VND vao TK 69238686888. Noi dung: RACE01 dot 2",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 80000,
+    "transaction_type": "credit",
+    "account_number": "69238686888",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "RACE01 dot 2"
+   }
+  },
+  {
+   "sender": "ShopeePay",
+   "subject": "",
+   "text": "Ví báo hoàn tất thu hộ 99k cho đơn DH9911",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "ShopeePay",
+   "subject": "",
+   "text": "Ví báo hoàn tất thu hộ 77k cho đơn DH7722",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "TPBank: +150,000 VND TK 69238686888. ND: X_AB1 thanh toan",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 150000,
+    "transaction_type": "credit",
+    "account_number": "69238686888",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "X_AB1 thanh toan"
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "TPBank: +90,000 VND. Noi dung: Z9901",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 90000,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Z9901"
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "HOÀN 10% Xài thẻ TPBank Visa Debit - TỐI ĐA 130.000đ/ tháng!",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "TPB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10203040 +120.000 VND ND: PAY1001 coc dot 1",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 120000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10203040 +80.000 VND ND: PAY1001 thanh toan not",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 80000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "(TPBank): 04/12/26;15:00TK: xxxx887766PS:+150.000VNDSD: 2.500.000VNDND: PAY1002",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 150000,
+    "transaction_type": "credit",
+    "account_number": "xxxx887766",
+    "balance_after": 2500000,
+    "reference_code": null,
+    "description": "PAY1002"
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10203040 +500.000 VND. So du moi: 9.900.000 VND. ND: DH501",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 500000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10203040 -100.000 VND. So du moi: 9.800.000 VND. ND: Chi tieu ca nhan",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 100000,
+    "transaction_type": "debit",
+    "account_number": "10203040",
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MBBank",
+   "subject": "",
+   "text": "TK 0123456789|GD: +200,000VND|SD: 5,000,000VND|ND: DH502",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "MB",
+    "amount": 200000,
+    "transaction_type": "credit",
+    "account_number": "0123456789",
+    "balance_after": 5000000,
+    "reference_code": null,
+    "description": "DH502"
+   }
+  },
+  {
+   "sender": "WalletApp",
+   "subject": "",
+   "text": "Tài khoản ví của bạn có số tiền 300.000đ đang chờ xác thực OTP",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "OTHER",
+    "amount": 300000,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Tài khoản ví của bạn có số tiền 300.000đ đang chờ xác thực OTP"
+   }
+  },
+  {
+   "sender": "ShopeePay",
+   "subject": "",
+   "text": "Ví đối tác báo hoàn tất thu hộ 150k cho đơn DH9901",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MoMo",
+   "subject": "",
+   "text": "Thông báo tiền điện 200.000đ cần đóng trước 20/12",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "MOMO",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "ShopeePay",
+   "subject": "",
+   "text": "Ví đối tác báo hoàn tất thu hộ 250k cho đơn DH9902",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10203040 +425.000 VND ND: DH7788",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 425000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "MoMo",
+   "subject": "",
+   "text": "MoMo: Bạn vừa nhận được 200.000đ từ NGUYEN VAN A",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "MOMO",
+    "amount": 200000,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "MoMo: Bạn vừa nhận được 200.000đ từ NGUYEN VAN A"
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "TPBank: Tài khoản nhận thông báo hạn mức chi tiêu 130.000 VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TPB",
+    "amount": 130000,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "TPBank: Tài khoản nhận thông báo hạn mức chi tiêu 130.000 VND"
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10203040 +425.000 VND ND: DH7788 thanh toan",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 425000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "TPBank",
+   "subject": "",
+   "text": "TPBank thông báo hạn mức chi tiêu thẻ 130.000đ",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "TPB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "ACB trân trọng thông báo tài khoản 10203040 của Quý khách đã thay đổi số dư: Số dư mới là: 15,250,000.00 VND. Giao dịch mới nhất:Ghi có +250,000.00 VND. Nội dung giao dịch: PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 15250000,
+    "reference_code": "6259TESTREF00001",
+    "description": "PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10"
+   }
+  },
+  {
+   "sender": "Webhook",
+   "subject": "",
+   "text": "ACB trân trọng thông báo tài khoản 10203040 của Quý khách đã thay đổi số dư: Số dư mới là: 15,250,000.00 VND. Giao dịch mới nhất:Ghi có +250,000.00 VND. Nội dung giao dịch: PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 15250000,
+    "reference_code": "6259TESTREF00001",
+    "description": "PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "ACB trân trọng thông báo tài khoản 55203040 của Quý khách đã thay đổi số dư: Số dư mới là: 15,250,000.00 VND. Giao dịch mới nhất:Ghi có +250,000.00 VND. Nội dung giao dịch: PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "55203040",
+    "balance_after": 15250000,
+    "reference_code": "6259TESTREF00001",
+    "description": "PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "ACB trân trọng thông báo tài khoản xxxx3040 của Quý khách đã thay đổi số dư: Số dư mới là: 15,250,000.00 VND. Giao dịch mới nhất:Ghi có +250,000.00 VND. Nội dung giao dịch: PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": 15250000,
+    "reference_code": "6259TESTREF00001",
+    "description": "PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "ACB trân trọng thông báo tài khoản 102030400 của Quý khách đã thay đổi số dư: Số dư mới là: 15,250,000.00 VND. Giao dịch mới nhất:Ghi có +250,000.00 VND. Nội dung giao dịch: PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "102030400",
+    "balance_after": 15250000,
+    "reference_code": "6259TESTREF00001",
+    "description": "PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "ACB trân trọng thông báo tài khoản 10203040 của Quý khách đã thay đổi số dư: Số dư mới là: 15,250,000.00 VND. Giao dịch mới nhất:Ghi nợ -250,000.00 VND. Nội dung giao dịch: PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "debit",
+    "account_number": "10203040",
+    "balance_after": 15250000,
+    "reference_code": "6259TESTREF00001",
+    "description": "PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "Agribank: 20:59 26/11/2026 Tài khoản 123456789: +20,000VND.\n(TPBank): 26/11/26;21:00TK: 10203040PS:+20.000VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 20000,
+    "transaction_type": "credit",
+    "account_number": "123456789",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Agribank: 20:59 26/11/2026 Tài khoản 123456789: +20,000VND. (TPBank): 26/11/26;21:00 TK: 10203040 PS:+20.000VND"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "ACB trân trọng thông báo tài khoản 10203040 của Quý khách đã thay đổi số dư: Số dư mới là: 15,250,000.00 VND. Giao dịch mới nhất:Ghi có +250,000.00 VND. Nội dung giao dịch: PHIEU PP0000000042123456 GD 6259TESTREF00002 261126-14:20:10.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 15250000,
+    "reference_code": "6259TESTREF00002",
+    "description": "PHIEU PP0000000042123456 GD 6259TESTREF00002 261126-14:20:10"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "ACB trân trọng thông báo tài khoản 10203040 của Quý khách đã thay đổi số dư: Số dư mới là: 15,250,000.00 VND. Giao dịch mới nhất:Ghi có +300,000.00 VND. Nội dung giao dịch: PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 300000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 15250000,
+    "reference_code": "6259TESTREF00001",
+    "description": "PHIEU PP0000000042123456 GD 6259TESTREF00001 261126-14:20:10"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "ACB: TK 10203040 +250.000 VND ND: PP0000000042123456",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 250000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) + 2,000 luc 22:19 01/12/2026. So du 74,611. GD: GHI NO DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "GHI NO DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040( VND ) + 2,000 luc 22:19 01/12/2026. So du 74,611. GD: GHI NO DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "GHI NO DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) + 2,000 luc 22:19 01/12/2026. So du 76,611. GD: GHI NO DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 76611,
+    "reference_code": null,
+    "description": "GHI NO DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) + 2,000 luc 22:20 01/12/2026. So du 74,611. GD: GHI NO DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "GHI NO DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) + 2,000 luc 22:19 01/12/2026. So du 74,611. GD: GHI NO DH1235",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "GHI NO DH1235"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 55203040(VND) + 2,000 luc 22:19 01/12/2026. So du 74,611. GD: GHI NO DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "credit",
+    "account_number": "55203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "GHI NO DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) - 2,000 luc 22:19 01/12/2026. So du 74,611. GD: CREDIT DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "debit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "CREDIT DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) + 2,000 luc 22:19 01/12/2026. GD: GHI NO DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "GHI NO DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) + 2,000 lúc 22:19:31 01/12/2026. Số dư 74,611. GD: GHI NO DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "GHI NO DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) + 2,000 lúc 22:19:31 01/12/2026. Số dư 74,611. GD: GHI NO DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "GHI NO DH1234"
+   }
+  },
+  {
+   "sender": "UnknownApp",
+   "subject": "",
+   "text": "Not a payment notice",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10000001(VND) -50,000 luc 09:15 03/12/2026. So du 0. GD: MAU",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 50000,
+    "transaction_type": "debit",
+    "account_number": "10000001",
+    "balance_after": 0,
+    "reference_code": null,
+    "description": "MAU"
+   }
+  },
+  {
+   "sender": "TIMO",
+   "subject": "",
+   "text": "Tài khoản 10000001 vừa giảm 50.000 VND. Số dư hiện tại: 0 VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "TIMO",
+    "amount": 50000,
+    "transaction_type": "debit",
+    "account_number": "10000001",
+    "balance_after": 0,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "VCB",
+   "subject": "",
+   "text": "TK VCB 10000001 -50,000 VND. SD: 0 VND. ND: MAU",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 50000,
+    "transaction_type": "debit",
+    "account_number": "10000001",
+    "balance_after": 0,
+    "reference_code": null,
+    "description": "MAU"
+   }
+  },
+  {
+   "sender": "VCB",
+   "subject": "",
+   "text": "TK VCB 10000001 -50,000 VND. SD: 1,250.00 VND. ND: MAU",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 50000,
+    "transaction_type": "debit",
+    "account_number": "10000001",
+    "balance_after": 1250,
+    "reference_code": null,
+    "description": "MAU"
+   }
+  },
+  {
+   "sender": "VCB",
+   "subject": "",
+   "text": "TK VCB 10000001 -50,000 VND. SD: 0,50 VND. ND: MAU",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VCB",
+    "amount": 50000,
+    "transaction_type": "debit",
+    "account_number": "10000001",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "MAU"
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK 10000001(VND) -50,000 luc 2024-02-29T17:30:15.250Z. So du 0. GD: MAU 310424-12:00:00",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 50000,
+    "transaction_type": "debit",
+    "account_number": "10000001",
+    "balance_after": 0,
+    "reference_code": null,
+    "description": "MAU 310424-12:00:00"
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "ACB: TK(VND) 123456789 +80,000 VND. Noi dung: DH7103. Ref: FT7103",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 80000,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": "FT7103",
+    "description": "DH7103. Ref: FT7103"
+   }
+  },
+  {
+   "sender": "ACB",
+   "subject": "",
+   "text": "Fixture 500k",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "ACB",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "iOS Shortcut",
+   "subject": "",
+   "text": "Agribank thông báo\r\nQuý khách đã thanh toán thành công số tiền 421,400 VND cho CUA HANG THU, số hóa đơn 261213000000000. Số điện thoại hỗ trợ: 1900000000.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 421400,
+    "transaction_type": "debit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Agribank thông báo Quý khách đã thanh toán thành công số tiền 421,400 VND cho CUA HANG THU, số hóa đơn 261213000000000. Số điện thoại hỗ trợ: 1900000000."
+   }
+  },
+  {
+   "sender": "iOS Shortcut",
+   "subject": "",
+   "text": "Agribank thông báo\r\nQuý khách đã thanh toán thành công số tiền 421,400 VND cho CUA HANG THU, số hóa đơn 261213000000000. Số điện thoại hỗ trợ: 1900000000.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 421400,
+    "transaction_type": "debit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Agribank thông báo Quý khách đã thanh toán thành công số tiền 421,400 VND cho CUA HANG THU, số hóa đơn 261213000000000. Số điện thoại hỗ trợ: 1900000000."
+   }
+  },
+  {
+   "sender": "iOS Shortcut",
+   "subject": "",
+   "text": "Agribank thông báo\r\nQuý khách đã thanh toán thành công số tiền 179,200 VND cho CUA HANG THU, số hóa đơn SPOS00000000. Số điện thoại hỗ trợ: 1900000000.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 179200,
+    "transaction_type": "debit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Agribank thông báo Quý khách đã thanh toán thành công số tiền 179,200 VND cho CUA HANG THU, số hóa đơn SPOS00000000. Số điện thoại hỗ trợ: 1900000000."
+   }
+  },
+  {
+   "sender": "iOS Shortcut",
+   "subject": "",
+   "text": "Agribank thông báo\r\nQuý khách đã thanh toán thành công số tiền 179,200 VND cho CUA HANG THU, số hóa đơn SPOS00000000. Số điện thoại hỗ trợ: 1900000000.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 179200,
+    "transaction_type": "debit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "Agribank thông báo Quý khách đã thanh toán thành công số tiền 179,200 VND cho CUA HANG THU, số hóa đơn SPOS00000000. Số điện thoại hỗ trợ: 1900000000."
+   }
+  },
+  {
+   "sender": "iOS Shortcut",
+   "subject": "",
+   "text": "Thông báo kiểm thử không có giao dịch.",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "iOS Shortcut",
+   "subject": "",
+   "text": "ACB thông báo\r\nQuý khách đã thanh toán thành công số tiền 179,200 VND cho CUA HANG THU, số hóa đơn SPOS00000000. Số điện thoại hỗ trợ: 1900000000.",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 179200,
+    "transaction_type": "debit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": "ACB thông báo Quý khách đã thanh toán thành công số tiền 179,200 VND cho CUA HANG THU, số hóa đơn SPOS00000000. Số điện thoại hỗ trợ: 1900000000."
+   }
+  },
+  {
+   "sender": "iOS Shortcut",
+   "subject": "",
+   "text": "Mẫu thông báo ghi có cần AI nhận dạng.",
+   "expected": {
+    "is_transaction": false,
+    "bank_code": "OTHER",
+    "amount": 0,
+    "transaction_type": "credit",
+    "account_number": null,
+    "balance_after": null,
+    "reference_code": null,
+    "description": null
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) - 2,000 luc 22:19 01/12/2026. So du 74,611. GD: THANH TOAN THE CREDIT",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "debit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "THANH TOAN THE CREDIT"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) - 2,000 luc 22:19 01/12/2026. So du 74,611. GD: GHI CO DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "debit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "GHI CO DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) - 2,000 luc 22:19 01/12/2026. So du 74,611. GD: Ghi có +900,000 VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "debit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "Ghi có +900,000 VND"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 10203040(VND) + 2,000 luc 22:19 01/12/2026. So du 74,611. GD: DEBIT -500,000",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "credit",
+    "account_number": "10203040",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "DEBIT -500,000"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 01020304( VND ) - 2,000.00 lúc 22:19:31 01/12/2026. Số dư 74,611. GD: CREDIT DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "debit",
+    "account_number": "01020304",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "CREDIT DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 01020304( vnd ) - 2,000.00 lúc 22:19:31 01/12/2026. Số dư 74,611. GD: CREDIT DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "debit",
+    "account_number": "01020304",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "CREDIT DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "TK 01020304 ( VND) - 2,000.00 lúc 22:19:31 01/12/2026. Số dư 74,611. GD: CREDIT DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "debit",
+    "account_number": "01020304",
+    "balance_after": 74611,
+    "reference_code": null,
+    "description": "CREDIT DH1234"
+   }
+  },
+  {
+   "sender": "",
+   "subject": "",
+   "text": "ACB trân trọng thông báo tài khoản 10203040. Giao dịch mới nhất: Ghi nợ 2,000 VND. Nội dung giao dịch: CREDIT DH1234",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "ACB",
+    "amount": 2000,
+    "transaction_type": "debit",
+    "account_number": "10203040",
+    "balance_after": null,
+    "reference_code": null,
+    "description": "CREDIT DH1234"
+   }
+  },
+  {
+   "sender": "iOS Shortcut",
+   "subject": "",
+   "text": "Agribank: 20:59 26/11/2026 Tài khoản 1900123456789: +21,000VND. Nội dung giao dịch: DH1021 chuyển tiền. Số dư cuối: 76,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 21000,
+    "transaction_type": "credit",
+    "account_number": "1900123456789",
+    "balance_after": 76056,
+    "reference_code": null,
+    "description": "DH1021 chuyển tiền"
+   }
+  },
+  {
+   "sender": "Webhook",
+   "subject": "",
+   "text": "Agribank: 20:59 26/11/2026 Tài khoản 1900123456789: +21,000VND. Nội dung giao dịch: DH1021 chuyển tiền. Số dư cuối: 76,056VND",
+   "expected": {
+    "is_transaction": true,
+    "bank_code": "VBA",
+    "amount": 21000,
+    "transaction_type": "credit",
+    "account_number": "1900123456789",
+    "balance_after": 76056,
+    "reference_code": null,
+    "description": "DH1021 chuyển tiền"
+   }
+  }
+ ]
+}

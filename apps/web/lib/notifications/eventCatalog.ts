@@ -51,6 +51,8 @@ export const DEFAULT_LEAVE_NOTIFICATION_ROUTING = DEFAULT_HRM_MANAGEMENT_NOTIFIC
 export const NOTIFICATION_EVENT_CATALOG: readonly NotificationEventDefinition[] = [
   { id: 'ORDER_CREATED', label: 'Đơn hàng mới', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
   { id: 'PAYMENT_RECEIVED', label: 'Thanh toán thành công', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
+  { id: 'BANK_NOTIFY_RECEIVED', label: 'iPhone báo tiền về (chờ xác nhận)', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
+  { id: 'BANK_DEVICE_PAIRED', label: 'Ghép thiết bị báo tiền mới', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
   { id: 'CUSTOMER_CREATED', label: 'Khách hàng mới', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
   { id: 'ORDER_CANCELLED', label: 'Hủy đơn hàng', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },
   { id: 'ORDER_RETURNED', label: 'Khách trả hàng', group: 'operations', defaultEnabled: false, allowTelegram: true, audience: 'all', defaultChannels: channels(true) },

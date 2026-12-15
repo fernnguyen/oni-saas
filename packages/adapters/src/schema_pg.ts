@@ -1051,4 +1051,69 @@ export const payment_request_receipts = pgTable('payment_request_receipts', {
   requestIdx: index('idx_payment_request_receipts_request').on(table.tenant_id, table.request_id),
 }));
 
+// iPhone Shortcut bank notifications (docs/IPHONE-SHORTCUT-PAYMENT-PLAN.md §5–7).
+// Devices are paired by the shop owner with a one-time QR code; only a SHA-256 of the device
+// key is stored. bank_signals is the inbox of what devices report: self-reported evidence,
+// never posted to the ledger by itself.
+export const bank_notify_devices = pgTable('bank_notify_devices', {
+  ...getBaseColumns(),
+  id: varchar('id', { length: 64 }).primaryKey(),
+  branch_id: varchar('branch_id', { length: 255 }).notNull(),
+  fund_id: varchar('fund_id', { length: 255 }).notNull(),
+  name: varchar('name', { length: 64 }).notNull(),
+  key_hash: varchar('key_hash', { length: 64 }).notNull(),
+  created_by: varchar('created_by', { length: 255 }),
+  last_seen_at: timestamp('last_seen_at'),
+  revoked_at: timestamp('revoked_at'),
+  revoked_by: varchar('revoked_by', { length: 255 }),
+  suspended_at: timestamp('suspended_at'),
+  suspended_reason: varchar('suspended_reason', { length: 255 }),
+}, (table) => ({
+  keyIdx: uniqueIndex('uq_bank_notify_devices_key').on(table.key_hash),
+  branchIdx: index('idx_bank_notify_devices_branch').on(table.tenant_id, table.branch_id),
+}));
+
+export const bank_notify_pairings = pgTable('bank_notify_pairings', {
+  ...getBaseColumns(),
+  code_hash: varchar('code_hash', { length: 64 }).primaryKey(),
+  branch_id: varchar('branch_id', { length: 255 }).notNull(),
+  fund_id: varchar('fund_id', { length: 255 }).notNull(),
+  name: varchar('name', { length: 64 }).notNull(),
+  created_by: varchar('created_by', { length: 255 }),
+  expires_at: timestamp('expires_at').notNull(),
+  used_at: timestamp('used_at'),
+  device_id: varchar('device_id', { length: 64 }),
+}, (table) => ({
+  branchIdx: index('idx_bank_notify_pairings_branch').on(table.tenant_id, table.branch_id),
+}));
+
+export const bank_signals = pgTable('bank_signals', {
+  tenant_id: varchar('tenant_id', { length: 255 }).notNull(),
+  id: varchar('id', { length: 64 }).primaryKey(),
+  branch_id: varchar('branch_id', { length: 255 }).notNull(),
+  source: varchar('source', { length: 20 }).notNull(),                    // 'iphone' (later 'sepay')
+  device_id: varchar('device_id', { length: 64 }),
+  event_hash: varchar('event_hash', { length: 64 }).notNull(),
+  payload_hash: varchar('payload_hash', { length: 64 }).notNull(),
+  app: varchar('app', { length: 40 }),
+  bank: varchar('bank', { length: 20 }),
+  account_tail: varchar('account_tail', { length: 20 }),
+  direction: varchar('direction', { length: 5 }),                          // 'in' | 'out'
+  amount: numeric('amount', { precision: 18, scale: 2 }),
+  balance_after: numeric('balance_after', { precision: 18, scale: 2 }),
+  content: text('content'),
+  bank_ref: varchar('bank_ref', { length: 100 }),
+  occurred_at: varchar('occurred_at', { length: 40 }),
+  parse_status: varchar('parse_status', { length: 10 }).notNull(),         // 'ok' | 'failed'
+  match_status: varchar('match_status', { length: 20 }).notNull(),         // unmatched|suggested|confirmed|rejected|possible_duplicate
+  payment_request_id: varchar('payment_request_id', { length: 64 }),
+  match_reason: varchar('match_reason', { length: 255 }),
+  message: text('message'),                                                // raw text, purged after 90 days
+  received_at: timestamp('received_at').notNull(),
+}, (table) => ({
+  eventIdx: uniqueIndex('uq_bank_signals_event').on(table.tenant_id, table.device_id, table.event_hash),
+  branchIdx: index('idx_bank_signals_branch').on(table.tenant_id, table.branch_id, table.received_at),
+  deviceIdx: index('idx_bank_signals_device').on(table.tenant_id, table.device_id, table.received_at),
+}));
+
 export * from './hrm/schema';
