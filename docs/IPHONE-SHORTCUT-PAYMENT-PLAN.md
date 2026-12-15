@@ -1,4 +1,4 @@
-# Nhận thông báo giao dịch từ Phím tắt iPhone (iPhone Shortcut) — Thiết kế
+# Nhận thông báo chuyển khoản từ Phím tắt iPhone (iPhone Shortcut) — Thiết kế
 
 > Trạng thái: **bản thiết kế, chưa triển khai**. Phụ thuộc PR #16 (webhook SePay: chống trùng + ghi sổ nguyên tử).
 > Tham khảo: dự án mã nguồn mở `ptn1411/pay-personal` (mô hình khóa riêng từng máy + hộp tin chờ đối chiếu).
@@ -85,7 +85,7 @@ gợi ý** vì mã này đoán được.
 
 ```
 [App ngân hàng] --thông báo--> [iOS Automation "Khi nhận thông báo từ TPBank"]
-      --> Phím tắt "ONI – Gửi thông báo giao dịch": đọc khóa máy, tạo event_id, POST
+      --> Phím tắt "ONI – Gửi thông báo chuyển khoản": đọc khóa máy, tạo event_id, POST
       --> POST /api/ingest/bank-notify (header X-Oni-Device-Key)
             1. xác thực khóa máy (hash) + rate-limit
             2. chống trùng (device_id, event_id)
@@ -105,7 +105,7 @@ gợi ý** vì mã này đoán được.
 QR bị chụp màn hình, chia sẻ, lưu trong ảnh. pay-personal cũng không nhúng khóa vào QR. Oni dùng **mã kết nối
 một lần**:
 
-1. **Chỉ chủ shop** (vai trò `owner` trong `user_tenants`) vào **Quản lý chi nhánh → Thông báo giao dịch**
+1. **Chỉ chủ shop** (vai trò `owner` trong `user_tenants`) vào **Quản lý chi nhánh → Thông báo chuyển khoản**
    (`/settings/bank-notify`) và bấm *Kết nối iPhone*. Chọn **quỹ ngân hàng** (`payment_funds` loại `bank`, phải có `account_number`) và đặt tên máy.
 2. Server tạo `pairing_code` 192-bit, **sống 10 phút, dùng 1 lần**, gắn với `(tenant, branch, fund, tên máy, người tạo)`.
    Lưu dạng hash.
@@ -159,7 +159,7 @@ Phản hồi:
 |---|---|
 | 202 `received` | Đã nhận. **Không** có nghĩa là đã thanh toán |
 | 202 `duplicate` | Trùng `event_id` và cùng nội dung |
-| 202 `ignored` | Tin ghi nợ / tiền ra, tin OTP, hoặc tin không phải thông báo giao dịch. Không lưu nội dung |
+| 202 `ignored` | Tin ghi nợ / tiền ra, tin OTP, hoặc tin không phải thông báo chuyển khoản. Không lưu nội dung |
 | 401 | Khóa sai, máy đã thu hồi hoặc đang tạm khóa (thông báo lỗi giống nhau, không cho biết lý do) |
 | 409 | Cùng `event_id` nhưng khác nội dung, đánh dấu để rà soát |
 | 413 / 415 / 400 | Quá lớn / không phải JSON / sai cấu trúc |
@@ -239,7 +239,7 @@ Thứ tự khớp:
 3. Không có mã: gợi ý theo **số tiền khớp đúng** với các yêu cầu `pending` tạo trong 30 phút gần nhất. Chỉ
    gợi ý, **không bao giờ** tự áp dụng.
 
-**Đã chốt (P3b, 2026-12-15):** chủ shop chọn một trong hai chế độ ở *Cài đặt › Thông báo giao dịch*,
+**Đã chốt (P3b, 2026-12-15):** chủ shop chọn một trong hai chế độ ở *Cài đặt › Thông báo chuyển khoản*,
 lưu trong `shop_settings.bank_notify_auto_post` / `bank_notify_auto_max_amount` (Supabase, không thêm bảng):
 
 - **Tự ghi sổ** (mặc định BẬT, ngưỡng 10.000.000đ/giao dịch). Tin được ghi sổ ngay (`resolved_by='auto'`) khi
@@ -284,9 +284,9 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
   *Không phải đơn này*. Kênh realtime dùng cơ chế sẵn có (`REALTIME_SYNC.md`).
 - **Chi tiết đơn / Công nợ khách**: nút *Tạo QR thanh toán* / *Tạo QR thu nợ*, danh sách yêu cầu đã gửi kèm
   trạng thái, huỷ yêu cầu.
-- **Hộp thông báo giao dịch** (`/bank-signals`): lọc theo trạng thái, xác nhận, gán thủ công vào đơn/khách, từ chối,
+- **Hộp thông báo chuyển khoản** (`/bank-signals`): lọc theo trạng thái, xác nhận, gán thủ công vào đơn/khách, từ chối,
   hoàn tác. Xem tin `failed` để gửi mẫu cho đội Oni.
-- **Cài đặt → Thông báo giao dịch**: danh sách máy (tên, quỹ, 4 số cuối TK, lần cuối gửi, trạng thái), kết nối
+- **Cài đặt → Thông báo chuyển khoản**: danh sách máy (tên, quỹ, 4 số cuối TK, lần cuối gửi, trạng thái), kết nối
   bằng QR, thu hồi, ngưỡng tự gạch nợ.
 - **Báo cáo đối soát cuối ngày**: tổng tiền vào theo nguồn và theo trạng thái, kèm danh sách tin chưa xử lý.
   Gửi Telegram/Push cho owner (`TELEGRAM_NOTIFICATIONS.md`).

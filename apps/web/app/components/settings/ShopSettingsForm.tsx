@@ -1792,7 +1792,7 @@ export function ShopSettingsForm({
               {/* Section: iPhone transaction notices (alternative to SePay) */}
               <Section
                 id="bank-notify"
-                title="Thông báo giao dịch từ iPhone"
+                title="Thông báo chuyển khoản từ iPhone"
                 description="Không dùng SePay? iPhone của chủ shop chuyển tiếp thông báo chuyển khoản ngân hàng về ONI để tự gạch nợ đơn và công nợ khách"
               >
                 <a

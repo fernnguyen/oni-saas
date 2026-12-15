@@ -9,7 +9,7 @@ import { supportsPaymentRequests } from '@/lib/server/paymentRequests/service'
 
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }
 const invalid = () =>
-  NextResponse.json({ error: 'Mã kết nối không hợp lệ hoặc đã hết hạn. Tạo mã mới trong Cài đặt › Thông báo giao dịch.' }, { status: 410, headers: NO_STORE })
+  NextResponse.json({ error: 'Mã kết nối không hợp lệ hoặc đã hết hạn. Tạo mã mới trong Cài đặt › Thông báo chuyển khoản.' }, { status: 410, headers: NO_STORE })
 
 /** Opened with the phone camera instead of the ONI Shortcut: explain, never pair on GET. */
 export async function GET() {
@@ -41,8 +41,8 @@ export async function POST(req: NextRequest) {
     if (!paired) return invalid()
 
     await dispatchNotification(shop.tenant_id, shop.id, 'BANK_DEVICE_PAIRED', {
-      title: `🔐 iPhone mới kết nối nhận thông báo giao dịch - ${shop.name}`,
-      message: `Thiết bị "${paired.name}" vừa được kết nối với tài khoản …${paired.accountTail}. Nếu không phải bạn, thu hồi ngay trong Cài đặt › Thông báo giao dịch.`,
+      title: `🔐 iPhone mới kết nối nhận thông báo chuyển khoản - ${shop.name}`,
+      message: `Thiết bị "${paired.name}" vừa được kết nối với tài khoản …${paired.accountTail}. Nếu không phải bạn, thu hồi ngay trong Cài đặt › Thông báo chuyển khoản.`,
       url: `/${shop.slug}/settings/bank-notify`,
       data: { device_id: paired.deviceId },
     })

@@ -2640,7 +2640,7 @@ export function CheckoutModal({
                   {qrPhoneSignals.map((sg) => (
                     <div key={sg.id} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-left">
                       <p className="text-[11px] font-semibold text-emerald-900">
-                        📲 {sg.device_name || 'iPhone'} báo giao dịch +{fmtVND(Number(sg.amount) || 0)}
+                        📲 {sg.device_name || 'iPhone'} báo chuyển khoản +{fmtVND(Number(sg.amount) || 0)}
                         {sg.match_status === 'possible_duplicate' ? ' (có thể trùng)' : ''}
                       </p>
                       <p className="text-[10px] text-emerald-800/80">Tin từ điện thoại chưa ghi sổ. Kiểm tra rồi xác nhận.</p>
@@ -2649,7 +2649,7 @@ export function CheckoutModal({
                         disabled={confirmingSignal === sg.id}
                         onClick={() => confirm({
                           title: `Xác nhận đã nhận ${fmtVND(Number(sg.amount) || 0)}?`,
-                          description: 'Tiền sẽ được ghi vào đơn và quỹ ngay. Nếu nhầm, quản lý có thể Hoàn tác trong Cài đặt › Thông báo giao dịch.',
+                          description: 'Tiền sẽ được ghi vào đơn và quỹ ngay. Nếu nhầm, quản lý có thể Hoàn tác trong Cài đặt › Thông báo chuyển khoản.',
                           confirmLabel: 'Xác nhận',
                           variant: 'success',
                           onConfirm: async () => {

@@ -7,7 +7,7 @@ export async function requireOwner(shopId: string) {
   const access = await requireShopAccess(shopId)
   const owner = await isTenantOwner(access.userId, access.shop.tenant_id)
   if (!owner) {
-    return { access, denied: NextResponse.json({ error: 'Chỉ chủ shop được quản lý iPhone nhận thông báo giao dịch' }, { status: 403 }) }
+    return { access, denied: NextResponse.json({ error: 'Chỉ chủ shop được quản lý iPhone nhận thông báo chuyển khoản' }, { status: 403 }) }
   }
   return { access, denied: null }
 }

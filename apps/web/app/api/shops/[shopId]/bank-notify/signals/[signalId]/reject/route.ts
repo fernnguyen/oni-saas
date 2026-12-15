@@ -12,7 +12,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ sho
   try {
     const { shopId, signalId } = await params
     const a = await signalAccess(shopId)
-    if (!a.canAct) return NextResponse.json({ error: 'Bạn không có quyền xử lý thông báo giao dịch' }, { status: 403 })
+    if (!a.canAct) return NextResponse.json({ error: 'Bạn không có quyền xử lý thông báo chuyển khoản' }, { status: 403 })
     const body = schema.parse(await req.json().catch(() => ({})))
     return NextResponse.json({ data: await rejectSignal(a.connector, { shopId, signalId, by: a.userId, reason: body.reason }) })
   } catch (e) {

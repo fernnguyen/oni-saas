@@ -262,7 +262,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
   async function revoke(d: Device) {
     await confirm({
       title: `Thu hồi "${d.name}"?`,
-      description: 'Thiết bị này sẽ không gửi được thông báo giao dịch nữa. Muốn dùng lại phải kết nối lại từ đầu.',
+      description: 'Thiết bị này sẽ không gửi được thông báo chuyển khoản nữa. Muốn dùng lại phải kết nối lại từ đầu.',
       confirmLabel: 'Thu hồi',
       variant: 'danger',
       onConfirm: async () => {
@@ -283,7 +283,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-900">
-            <Smartphone className="h-5 w-5 text-orange-500" /> Thông báo giao dịch
+            <Smartphone className="h-5 w-5 text-orange-500" /> Thông báo chuyển khoản
           </h1>
           <p className="mt-1 text-sm text-slate-500">
             iPhone của chủ shop chuyển tiếp thông báo chuyển khoản ngân hàng về {shopName} qua Phím tắt ONI.
@@ -411,7 +411,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
       <section className="rounded-xl border border-slate-200 bg-white">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
           <h2 className="flex items-center gap-2 font-medium text-slate-800">
-            <Inbox className="h-4 w-4 text-slate-500" /> Thông báo giao dịch từ iPhone
+            <Inbox className="h-4 w-4 text-slate-500" /> Thông báo chuyển khoản từ iPhone
           </h2>
           <div className="flex items-center gap-2">
             <select
@@ -578,17 +578,17 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
             và{' '}
             {templateNotifyUrl ? (
               <a className="text-orange-600 underline" href={templateNotifyUrl} target="_blank" rel="noreferrer">
-                <Download className="mr-1 inline h-3.5 w-3.5" />ONI – Gửi thông báo giao dịch
+                <Download className="mr-1 inline h-3.5 w-3.5" />ONI – Gửi thông báo chuyển khoản
               </a>
             ) : (
-              <b>ONI – Gửi thông báo giao dịch</b>
+              <b>ONI – Gửi thông báo chuyển khoản</b>
             )}
             .
           </li>
           <li>Ở máy tính, bấm “Kết nối iPhone”. Trên iPhone, chạy “ONI – Kết nối iPhone” và quét mã QR (không quét bằng Camera).</li>
           <li>
             Trong ứng dụng Phím tắt › Tự động hoá, tạo “Khi tôi nhận được thông báo từ” ứng dụng ngân hàng, chọn chạy ngay, và gọi
-            “ONI – Gửi thông báo giao dịch”.
+            “ONI – Gửi thông báo chuyển khoản”.
           </li>
           <li>Không dán khoá thiết bị vào nơi khác. Mất máy hoặc đổi máy: thu hồi thiết bị ở trang này.</li>
         </ol>
@@ -600,7 +600,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
           setPairOpen(false)
           setPairing(null)
         }}
-        title="Kết nối iPhone nhận thông báo giao dịch"
+        title="Kết nối iPhone nhận thông báo chuyển khoản"
         width={460}
       >
         {!pairing ? (

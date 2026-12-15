@@ -16,7 +16,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ shop
     const requestId = sp.get('request_id') || undefined
     // Cashiers only see reports already matched to one payment request (the QR on their screen)
     if (!a.canViewInbox && !(a.canAct && requestId)) {
-      return NextResponse.json({ error: 'Bạn không có quyền xem thông báo giao dịch' }, { status: 403 })
+      return NextResponse.json({ error: 'Bạn không có quyền xem thông báo chuyển khoản' }, { status: 403 })
     }
     const status = sp.get('status') || undefined
     const data = await listSignals(a.connector, shopId, {
