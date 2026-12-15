@@ -192,37 +192,35 @@ def pair_flow():
     ]
 
 
-# Keep in sync with CONNECTION_TEST_MESSAGE in apps/web/lib/server/bankNotify/service.ts
-TEST_MESSAGE = 'ONI-KIEM-TRA-KET-NOI'
-
-
-def connection_test(url_ref, key_ref):
-    send, ok, err = (new_id() for _ in range(3))
-    send_out = output_ref(send, 'Contents of URL')
+def show_answer(send_uid):
+    """ONI answers a connection test (empty message = the Shortcut run by hand) with `message`, or with
+    `alert_error` when it refuses it. A real notice gets neither, so the automation stays silent."""
+    ok, err = new_id(), new_id()
+    send_out = output_ref(send_uid, 'Contents of URL')
     ok_out = output_ref(ok, 'Dictionary Value')
+    err_out = output_ref(err, 'Dictionary Value')
     return [
-        action('downloadurl', UUID=send, WFURL=text(url_ref), WFHTTPMethod='POST', WFHTTPBodyType='JSON',
-               WFHTTPHeaders=dictionary([('X-Oni-Device-Key', key_ref)]),
-               WFJSONValues=dictionary([('event_id', 'oni-test-connection'), ('message', TEST_MESSAGE)])),
         action('getvalueforkey', UUID=ok, WFGetDictionaryValueType='Value', WFDictionaryKey='message',
                WFInput=attachment(send_out)),
-        action('getvalueforkey', UUID=err, WFGetDictionaryValueType='Value', WFDictionaryKey='error',
+        action('getvalueforkey', UUID=err, WFGetDictionaryValueType='Value', WFDictionaryKey='alert_error',
                WFInput=attachment(send_out)),
-        *if_no_value(ok_out, [
-            # Revoked / suspended / another branch mode: say why, and offer to connect again (Cancel stops here)
+        *if_has_value(ok_out, [
+            action('alert', WFAlertActionTitle='Kết nối thành công',
+                   WFAlertActionMessage=text(ok_out, '\n\nBước cuối: chạm nút › cạnh tên app ngân hàng ở đầu phím tắt này, '
+                                                     'bật "Tự động hóa" và tắt "Thông báo".'),
+                   WFAlertActionCancelButtonShown=False),
+            action('exit'),
+        ]),
+        *if_has_value(err_out, [
+            # Revoked / suspended / branch on SePay: say why, and offer to connect again (Cancel stops here)
             action('alert', WFAlertActionTitle='Chưa kết nối được ONI',
-                   WFAlertActionMessage=text(output_ref(err, 'Dictionary Value'),
-                                             '\n\nBấm OK để kết nối lại (cần mã "Kết nối iPhone" mới trong ONI).'),
+                   WFAlertActionMessage=text(err_out, '\n\nBấm OK để kết nối lại (cần mã "Kết nối iPhone" mới trong ONI).'),
                    WFAlertActionCancelButtonShown=True),
             *pair_flow(),
             action('alert', WFAlertActionTitle='Đã kết nối lại',
                    WFAlertActionMessage='Bấm ▶ thêm một lần để gửi thử.', WFAlertActionCancelButtonShown=False),
             action('exit'),
         ]),
-        action('alert', WFAlertActionTitle='Kết nối thành công',
-               WFAlertActionMessage=text(ok_out, '\n\nBước cuối: chạm nút › cạnh tên app ngân hàng ở đầu phím tắt này, bật "Tự động hóa" và tắt "Thông báo".'),
-               WFAlertActionCancelButtonShown=False),
-        action('exit'),
     ]
 
 
@@ -246,29 +244,22 @@ def notify_shortcut():
         # The bank notification: from the attached automation, or passed in by an automation that runs this Shortcut
         action('gettext', UUID=msg, WFTextActionText=text(TRIGGER_OUTPUT, SHORTCUT_INPUT)),
         open_key_file(file1),
-        *if_no_value(output_ref(file1, 'File'), [
-            # Fired by a notification before the iPhone was connected: nothing to do, and no camera in the background
-            *if_has_value(msg_out, [
-                action('notification', WFNotificationActionTitle='ONI chưa kết nối',
-                       WFNotificationActionBody='Mở phím tắt "ONI – Gửi thông báo chuyển khoản" và bấm ▶ để kết nối.'),
-                action('exit'),
-            ]),
-            *pair_flow(),
-        ]),
+        # Not connected yet: connect first (an empty text can count as a value on iOS, so no "run by hand" test here)
+        *if_no_value(output_ref(file1, 'File'), pair_flow()),
         open_key_file(file2),
         action('detect.dictionary', UUID=conf, WFInput=attachment(output_ref(file2, 'File'))),
         action('getvalueforkey', UUID=key, WFGetDictionaryValueType='Value', WFDictionaryKey='key',
                WFInput=attachment(conf_out)),
         action('getvalueforkey', UUID=url, WFGetDictionaryValueType='Value', WFDictionaryKey='url',
                WFInput=attachment(conf_out)),
-        # Run by hand (no notification): ONI's fixed connection test, with its answer on screen
-        *if_no_value(msg_out, connection_test(url_ref, key_ref)),
         # Same notice delivered twice → same event_id → ONI records it once
         action('hash', UUID=digest, WFHashType='SHA256', WFInput=attachment(msg_out)),
         action('downloadurl', UUID=send, WFURL=text(url_ref), WFHTTPMethod='POST', WFHTTPBodyType='JSON',
                WFHTTPHeaders=dictionary([('X-Oni-Device-Key', key_ref)]),
                WFJSONValues=dictionary([('event_id', output_ref(digest, 'Hash')), ('message', msg_out)])),
-        # No alert on success: a notice per transfer would be noise
+        # Run by hand the message is empty: ONI treats it as the connection test and its answer is shown.
+        # A real notice gets no alert: one per transfer would be noise.
+        *show_answer(send),
     ]
     return workflow(actions, glyph=59446, color=4251333119, accepts_input=True, triggers=[notification_trigger()])
 

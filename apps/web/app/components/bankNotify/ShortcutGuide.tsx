@@ -145,6 +145,10 @@ export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconc
                 trên màn hình máy tính.
               </li>
               <li>
+                iPhone hỏi <Ui>Cho phép … gửi 1 mục văn bản đến …oni.vn?</Ui>: chạm <Ui>Luôn cho phép</Ui>. Nếu chọn “Cho phép một lần”, mỗi lần có
+                chuyển khoản iPhone sẽ dừng lại để hỏi. Không chụp hay gửi màn hình này cho ai: nó hiện khoá của iPhone.
+              </li>
+              <li>
                 iPhone hiện <Ui>Kết nối thành công</Ui>, và bước này trên trang chuyển màu xanh.
               </li>
             </ol>

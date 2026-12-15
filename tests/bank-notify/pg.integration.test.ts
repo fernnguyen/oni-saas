@@ -164,7 +164,7 @@ test('device limit per branch counts only active devices', { skip }, async () =>
 
 test('ingest body validation', () => {
   assert.equal(validateIngestBody({ event_id: 'short', message: 'x' }).ok, false)
-  assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: '' }).ok, false)
+  assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: 42 }).ok, false)
   assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: 'x'.repeat(2001) }).ok, false)
   assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: 'ok' }).ok, true)
 })
@@ -541,6 +541,9 @@ test('a connection test from the Shortcut answers without storing a notice; wron
   await freshSlate()
   const d = await pairDevice()
   const count = async () => (await q(`SELECT count(*)::int n FROM bank_signals WHERE device_id = $1`, [d.deviceId]))[0].n
+  // Run by hand, the Shortcut sends an empty message: that is the test too
+  const empty = validateIngestBody({ event_id: 'e3b0c44298fc1c149afbf4c8996fb924', message: '  ' })
+  assert.ok(empty.ok && empty.value.message === 'ONI-KIEM-TRA-KET-NOI')
   const body = { event_id: 'oni-test-connection', message: 'ONI-KIEM-TRA-KET-NOI' }
   const ok = await ingestNotification(connector, { shopId: BRANCH, deviceKey: d.deviceKey, body })
   assert.equal(ok.http, 200)

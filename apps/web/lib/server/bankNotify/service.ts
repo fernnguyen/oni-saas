@@ -188,7 +188,11 @@ export function validateIngestBody(body: any): { ok: true; value: IngestBody } |
   if (!body || typeof body !== 'object') return { ok: false, error: 'Body phải là JSON object' }
   const eventId = String(body.event_id ?? '')
   if (!/^[A-Za-z0-9._:-]{8,100}$/.test(eventId)) return { ok: false, error: 'event_id phải dài 8–100 ký tự [A-Za-z0-9._:-]' }
-  if (typeof body.message !== 'string' || !body.message.trim()) return { ok: false, error: 'Thiếu message' }
+  // The Shortcut run by hand has no notification: an empty message is its connection test
+  if (body.message === undefined || body.message === null || (typeof body.message === 'string' && !body.message.trim())) {
+    body = { ...body, message: CONNECTION_TEST_MESSAGE }
+  }
+  if (typeof body.message !== 'string') return { ok: false, error: 'Thiếu message' }
   if (body.message.length > 2000) return { ok: false, error: 'message tối đa 2000 ký tự' }
   return {
     ok: true,
