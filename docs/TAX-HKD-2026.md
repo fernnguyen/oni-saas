@@ -18,7 +18,7 @@
 | Thông tư 18/2026/TT-BTC (05/3/2026) | Hồ sơ, thủ tục quản lý thuế hộ kinh doanh, các mẫu tờ khai |
 | Thông tư 50/2026/TT-BTC (13/5/2026) | Sửa TT 18: ban hành lại mẫu 01/CNKD, 01/TKN-CNKD, 01/BĐS, 02/BK-KTBĐS cho khớp ngưỡng 1 tỷ. **Không** quy định tỷ lệ thuế |
 | Thông tư 89/2026/TT-BTC (30/6/2026) | Ban hành mẫu 01/TKN-CNKD đang dùng (template `01_TKN_CNKD.docx` ghi rõ TT 89) |
-| Luật 33/2026/QH16 | Nâng ngưỡng doanh thu được chọn phương pháp tính thuế, **áp dụng từ kỳ tính thuế 2027** — chưa đọc nội dung, cần cập nhật trước 01/01/2027 |
+| Luật 33/2026/QH16 (thông qua 20/11/2026, hiệu lực 01/01/2027) | Sửa khoản 3, 5 Điều 7 Luật Thuế TNCN: từ **kỳ tính thuế 2027**, hộ có doanh thu năm trên 1 tỷ **đến 10 tỷ** được chọn tính TNCN theo % doanh thu hoặc theo thu nhập (2026: chỉ đến 3 tỷ). Mức doanh thu chi tiết và thời gian giữ ổn định phương pháp do Chính phủ quy định — nghị định hướng dẫn mới ở dạng dự thảo (01/12/2026) |
 
 Các nguồn cũ (trước NĐ 141) vẫn ghi ngưỡng 500 triệu và công thức
 `(doanh thu − 500 triệu)`. Đó là quy định đã bị thay thế.
@@ -34,7 +34,21 @@ không phải từng chi nhánh.
 | > 1 tỷ – 3 tỷ | % × doanh thu | Chọn 1: tỷ lệ % × (DT − 1 tỷ) **hoặc** 15% × (DT − chi phí) | **S2a-HKD** (theo %) hoặc S2b + S2c (+S2d, S2e) (theo thu nhập) | Mẫu 01/CNKD theo quý (tháng nếu > 50 tỷ) |
 | > 3 tỷ | % × doanh thu | Bắt buộc theo thu nhập: 17% (≤ 50 tỷ), 20% (> 50 tỷ) | S2b + S2c (+S2d, S2e) | Như trên, quyết toán TNCN trước 31/03 |
 
-- Hộ đã chọn phương pháp thu nhập phải giữ tối thiểu 2 năm liên tiếp.
+**Từ kỳ tính thuế 2027 (Luật 33/2026/QH16):** mốc "> 3 tỷ" ở bảng trên thành
+**> 10 tỷ** — hộ trên 1 tỷ đến 10 tỷ được chọn phương pháp; trên 10 tỷ tính theo
+thu nhập. Ngưỡng 1 tỷ, tỷ lệ % theo ngành và cách tính TNCN trên phần vượt 1 tỷ
+không thấy thay đổi trong các bài đã đọc. Code: `incomeMethodRequiredRevenue(year)`
+trong `packages/core/src/householdTax.ts` (2026 → 3 tỷ, từ 2027 → 10 tỷ).
+
+Chưa chắc chắn (chờ nghị định sửa NĐ 68/2026, dự thảo công bố 01/12/2026):
+- Trên 10 tỷ có bắt buộc theo thu nhập không: luật chỉ nói "đến 10 tỷ được chọn";
+  ONI coi trên 10 tỷ là bắt buộc.
+- Chuyển tiếp: theo dự thảo, hộ năm 2026 trên 3 tỷ đến 10 tỷ đang tính theo thu
+  nhập, nếu năm 2027 vẫn trong ngưỡng thì không phải giữ phương pháp đủ 2 năm.
+- Bậc thuế suất theo thu nhập (15% / 17% / 20%) cho 2027 chưa thấy nguồn mới.
+
+- Hộ đã chọn phương pháp thu nhập phải giữ tối thiểu 2 năm liên tiếp (NĐ 68/2026;
+  Luật 33/2026 giao Chính phủ quy định lại thời gian này).
 - Hộ vượt 1 tỷ trong năm bắt đầu khai từ quý có doanh thu lũy kế vượt 1 tỷ.
 - Hộ > 1 tỷ phải dùng hóa đơn điện tử có mã của CQT hoặc khởi tạo từ máy tính
   tiền (đăng ký trong 30 ngày sau kỳ vượt ngưỡng). Nguồn không thống nhất
@@ -209,3 +223,7 @@ Hồ sơ thuế không còn ô chọn kỳ khai; kỳ tự xác định theo doa
 - https://luatvietnam.vn/bieu-mau/mau-so-doanh-thu-ban-hang-hoa-dich-vu-cua-ho-kinh-doanh-571-106407-article.html
 - https://xcyber.vn/mau-so-s1a-va-s2a-ho-kinh-doanh/
 - https://tuvanketoanaz.com/nghi-dinh-68-2026-nd-cp-huong-dan-chi-tiet-cach-tinh-thue-04-nhom-ho-kinh-doanh-nam-2026/ (đã cũ: còn ngưỡng 500 triệu)
+- Luật 33/2026/QH16: https://man.net.vn/luat-33-2026-qh16 ;
+  https://thanhnien.vn/ho-kinh-doanh-doanh-thu-vuot-3-ti-nam-2026-se-tinh-thue-ra-sao-tu-2027-185261205121004836.htm ;
+  https://nhandan.vn/go-vuong-khi-ho-kinh-doanh-doi-cach-tinh-thue-nam-2027-post1008531.html ;
+  https://doanhnhan.baophapluat.vn/ho-kinh-doanh-doanh-thu-den-10-ty-dong-khong-phai-cho-du-2-nam-de-doi-cach-tinh-thue-tu-nam-2027.html

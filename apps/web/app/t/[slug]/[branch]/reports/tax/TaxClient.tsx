@@ -27,12 +27,11 @@ import {
 } from '@/lib/taxBooks'
 import type { TaxYearData } from '@/lib/server/taxYear'
 import { requiredCnkdPeriodType } from '@/lib/taxDeclarations'
+import { incomeMethodRequiredRevenue } from '@oni/core'
 
 interface Props { shopId: string; hasAccess: boolean }
 type TaxProfileWithMethod = TaxProfile & { tax_method_tncn?: string }
 
-/** Trên 3 tỷ bắt buộc tính TNCN theo thu nhập (NĐ 68/2026). */
-const INCOME_METHOD_REQUIRED_REVENUE = 3_000_000_000
 
 function fmtVND(v: number) { return Math.round(v).toLocaleString('vi-VN') + 'đ' }
 function fmtRate(rate: number) { return `${(rate * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%` }
@@ -170,7 +169,9 @@ export function TaxClient({ shopId, hasAccess }: Props) {
   const percent = Math.min((yearRevenue / TAX_EXEMPT_REVENUE_THRESHOLD) * 100, 100)
   const requiresCnkd = requiresPeriodicCnkd(yearRevenue)
   const usesIncomeMethod = taxSettings?.tax_method_tncn === 'rate_on_income'
-  const mustUseIncomeMethod = yearRevenue > INCOME_METHOD_REQUIRED_REVENUE
+  // 2026: trên 3 tỷ; từ 2027 (Luật 33/2026/QH16): trên 10 tỷ.
+  const incomeMethodThreshold = incomeMethodRequiredRevenue(periodYear)
+  const mustUseIncomeMethod = yearRevenue > incomeMethodThreshold
   const applicableForm: RevenueBookForm = !requiresCnkd
     ? 's1a'
     : usesIncomeMethod || mustUseIncomeMethod ? 's2b' : 's2a'
@@ -351,7 +352,8 @@ export function TaxClient({ shopId, hasAccess }: Props) {
                   </p>
                   {mustUseIncomeMethod && !usesIncomeMethod && (
                     <p className="font-medium text-red-700">
-                      Doanh thu năm trên 3 tỷ: bắt buộc tính TNCN theo thu nhập. Hãy đổi phương pháp tính thuế trong cài đặt.
+                      Doanh thu năm trên {incomeMethodThreshold / 1_000_000_000} tỷ: bắt buộc tính TNCN theo thu nhập
+                      {periodYear >= 2027 ? ' (Luật 33/2026/QH16)' : ' (Nghị định 68/2026/NĐ-CP)'}. Hãy đổi phương pháp tính thuế trong cài đặt.
                     </p>
                   )}
                 </div>

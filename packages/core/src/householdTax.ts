@@ -74,3 +74,15 @@ export function resolveTaxGroupCode(value?: string | null): string {
   const group = HOUSEHOLD_TAX_GROUPS.find((g) => g.code === value || g.name === value)
   return group?.code ?? LEGACY_TAX_GROUP_NAMES[value] ?? value
 }
+
+/**
+ * Doanh thu năm mà từ đó hộ kinh doanh bắt buộc tính thuế TNCN theo thu nhập
+ * (doanh thu − chi phí) thay vì tỷ lệ % trên doanh thu.
+ * - Kỳ 2026: trên 3 tỷ đồng (NĐ 68/2026/NĐ-CP, sửa bởi NĐ 141/2026/NĐ-CP).
+ * - Từ kỳ 2027: hộ trên 1 tỷ đến 10 tỷ được chọn phương pháp, nên mốc bắt buộc là
+ *   trên 10 tỷ đồng (Luật 33/2026/QH16 sửa khoản 3, 5 Điều 7 Luật Thuế TNCN,
+ *   hiệu lực 01/01/2027). Chi tiết chờ nghị định hướng dẫn.
+ */
+export function incomeMethodRequiredRevenue(taxYear: number): number {
+  return taxYear >= 2027 ? 10_000_000_000 : 3_000_000_000;
+}
