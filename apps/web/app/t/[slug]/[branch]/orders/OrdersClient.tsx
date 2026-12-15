@@ -3,7 +3,6 @@ import { useState, useMemo, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useDebounce } from 'use-debounce'
-import { useBranchChanges } from '@/lib/hooks/useBranchChanges'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { DataTable, Column } from '@/app/components/ui/DataTable'
@@ -235,15 +234,6 @@ export function OrdersClient({ shopId, shopName, permissions = [], canCreateManu
       return res.json() as Promise<{ data: Row[]; total: number }>
     },
     staleTime: 0,
-  })
-
-  // Transfers posted by SePay / the iPhone while this page is open: refresh without a reload
-  useBranchChanges(shopId, (paid) => {
-    queryClient.invalidateQueries({ queryKey: ['orders', shopId] })
-    queryClient.fetchQuery({ queryKey: ['orders-stats', shopId], queryFn: () => fetchStats(true), staleTime: 0 }).catch(() => {})
-    for (const p of paid.slice(0, 3)) {
-      toast.success(`Đơn ${p.order_no} đã nhận chuyển khoản ${p.amount.toLocaleString('vi-VN')}đ`)
-    }
   })
 
   // Sync selectedOrder with latest data from list

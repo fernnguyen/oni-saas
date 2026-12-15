@@ -9,6 +9,7 @@ import { getSystemSettings } from '@/lib/server/settings';
 import { getHrmEntitlement } from '@/lib/server/hrm/entitlement';
 import { canManageSubscription } from '@/lib/subscriptions/upgradeAccess';
 import { HrmModuleAccessProvider } from '@/app/components/hrm/HrmModuleAccess';
+import { BranchChangesWatcher } from '@/app/components/layout/BranchChangesWatcher';
 import {
   BranchOperationalBoundary,
   BranchShiftBoundary,
@@ -185,6 +186,7 @@ export default async function BranchLayout({ params, children }: Props) {
         branchId={shop.id}
         hrmEnabled={hrmEnabled}
       >
+        <BranchChangesWatcher shopId={shop.id} />
         <DashboardShell
           tenantId={tenant.id}
           hasP2pAccess={hasP2pAccess}

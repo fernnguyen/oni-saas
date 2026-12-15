@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 
-export interface PaidNotice { order_no: string; amount: number; source: string }
+export interface BranchEvent { kind: 'order' | 'debt'; label: string; amount: number; source: string }
 
 const INTERVAL_MS = 15_000
 
@@ -11,18 +11,13 @@ const INTERVAL_MS = 15_000
  * more as soon as the tab comes back. A hidden tab, a minimised window or a locked screen sends nothing.
  * Calls onChange when the branch's version moves (new order, transfer posted or undone).
  */
-export function useBranchChanges(
-  shopId: string,
-  onChange: (paid: PaidNotice[]) => void,
-  opts: { enabled?: boolean } = {},
-) {
+export function useBranchChanges(shopId: string, onChange: (events: BranchEvent[]) => void) {
   const versionRef = useRef<string | null>(null)
   const cbRef = useRef(onChange)
   cbRef.current = onChange
-  const enabled = opts.enabled !== false
 
   useEffect(() => {
-    if (!enabled || !shopId) return
+    if (!shopId) return
     let timer: ReturnType<typeof setTimeout> | null = null
     let inFlight = false
     let stopped = false
@@ -32,13 +27,14 @@ export function useBranchChanges(
       inFlight = true
       try {
         const since = versionRef.current
-        const res = await fetch(`/api/shops/${shopId}/orders/changes${since ? `?since=${encodeURIComponent(since)}` : ''}`, { cache: 'no-store' })
+        const res = await fetch(`/api/shops/${shopId}/changes${since ? `?since=${encodeURIComponent(since)}` : ''}`, { cache: 'no-store' })
+        if (res.status === 401 || res.status === 403) { stopped = true; return }
         if (!res.ok) return
-        const body = (await res.json()) as { v: string | null; paid?: PaidNotice[] }
-        if (since === null) { versionRef.current = body.v; return } // first probe sets the baseline
+        const body = (await res.json()) as { v: string | null; events?: BranchEvent[] }
+        if (since === null) { versionRef.current = body.v; return } // first answer is the baseline
         if (body.v && body.v !== since) {
           versionRef.current = body.v
-          cbRef.current(body.paid || [])
+          cbRef.current(body.events || [])
         }
       } catch { /* offline: try again next tick */ } finally {
         inFlight = false
@@ -64,5 +60,5 @@ export function useBranchChanges(
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }
-  }, [shopId, enabled])
+  }, [shopId])
 }
