@@ -141,8 +141,9 @@ export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconc
                 thay vì quét.
               </li>
               <li>
-                Trong phím tắt, bấm nút <b>▶</b> ở góc dưới. Lần đầu iPhone hỏi quyền Camera hoặc quyền dán: chạm <Ui>Cho phép</Ui>, rồi quét mã QR
-                trên màn hình máy tính.
+                Trong phím tắt, bấm nút <b>▶</b> ở góc dưới. Lần đầu iPhone hỏi quyền Camera hoặc quyền dán, và hỏi cho phép kết nối vào trang
+                <Ui>….oni.vn</Ui> của shop: chạm <Ui>Cho phép</Ui>, rồi quét mã QR trên màn hình máy tính.
+                <Shot src="/guide/bank-notify/02d-cho-phep-ket-noi.jpg" alt="Hộp hỏi cho phép phím tắt kết nối vào trang …oni.vn của shop: chạm “Cho phép”" />
               </li>
               <li>
                 iPhone hỏi <Ui>Cho phép … gửi 1 mục văn bản đến …oni.vn?</Ui>: chạm <Ui>Luôn cho phép</Ui>. Nếu chọn “Cho phép một lần”, mỗi lần có
