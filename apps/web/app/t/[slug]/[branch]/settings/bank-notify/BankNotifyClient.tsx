@@ -331,7 +331,7 @@ export function BankNotifyClient({ shopId, shopName, isOwner, templatePairUrl, t
                 ) : (
                   <b>{vnd(settings?.auto_max_amount ?? 10000000)}</b>
                 )}
-                {isOwner ? 'đ' : ''} mỗi giao dịch, được ghi sổ ngay. Còn lại chờ xác nhận. Ghi nhầm thì bấm <b>Hoàn tác</b>.
+                {isOwner ? 'đ' : ''} mỗi giao dịch, được ghi sổ ngay. Còn lại chờ xác nhận.
               </p>
             )}
           </div>
