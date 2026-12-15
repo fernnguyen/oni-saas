@@ -186,8 +186,8 @@ async function signalFor(deviceKey: string, text: string) {
   assert.equal(out.status, 'received')
   return (out as any).signal_id as string
 }
-const confirmAs = (signalId: string, extra: { requestId?: string; canCollectDebt?: boolean } = {}) =>
-  confirmSignal(connector, { shopId: BRANCH, signalId, by: 'cashier-1', canCollectDebt: extra.canCollectDebt ?? true, requestId: extra.requestId })
+const confirmAs = (signalId: string, extra: { requestId?: string; canCollectDebt?: boolean; note?: string } = {}) =>
+  confirmSignal(connector, { shopId: BRANCH, signalId, by: 'cashier-1', canCollectDebt: extra.canCollectDebt ?? true, requestId: extra.requestId, note: extra.note })
 const sepay = (code: string, amount: number, receiptId: string, reference = '') =>
   connector.withTransaction((tx) => settlePaymentRequestTx(tx, {
     shopId: BRANCH, code, transfer: { receiptId, amount, reference, gateway: 'TPBank', source: 'sepay' },
@@ -280,9 +280,21 @@ test('an unmatched report is assigned by hand; reject closes a report without po
   const other = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+11,000VND SD: 2,011,000VND ND: tien ca phe')
   const before = await fundBalance()
   await rejectSignal(connector, { shopId: BRANCH, signalId: other, by: 'owner-1', reason: 'Không phải tiền hàng' })
-  await assert.rejects(confirmAs(other), /đã được xử lý/)
   await assert.rejects(rejectSignal(connector, { shopId: BRANCH, signalId: other, by: 'owner-1' }), /đã được xử lý/)
   assert.equal(await fundBalance(), before)
+
+  // Dismissed by mistake: it can still be assigned to a QR and posted, once
+  await seedOrder('ORD-P3-6B', 11000)
+  const again = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-6B', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  await assert.rejects(confirmAs(other), /Chọn yêu cầu thanh toán/)
+  assert.equal((await confirmAs(other, { requestId: again.request.id, note: '  Khách   gửi nhầm nội dung  ' })).status, 'posted')
+  assert.equal(await orderPaid('ORD-P3-6B'), 11000)
+  const [noted] = await q(`SELECT match_reason FROM bank_signals WHERE id = $1`, [other])
+  assert.match(noted.match_reason, /Ghi chú: Khách gửi nhầm nội dung$/)
+  const [pay] = await q(`SELECT note FROM payments WHERE tenant_id = $1 AND order_id = 'ORD-P3-6B'`, [TENANT])
+  assert.match(pay.note, /Khách gửi nhầm nội dung/)
+  assert.equal(await fundBalance(), before + 11000)
+  await assert.rejects(confirmAs(other, { requestId: again.request.id }), /đã được xử lý/)
 })
 
 test('a debt QR needs debt rights to confirm; a cancelled QR posts nothing', { skip }, async () => {
@@ -327,7 +339,7 @@ test('the balance is never stored: masked text, no balance column, hashes not de
 
 // ───────────────────────────── auto-post and undo ─────────────────────────────
 
-const AUTO = { auto_post: true, auto_max_amount: 100000 }
+const AUTO = { enabled: true, auto_post: true, auto_max_amount: 100000 }
 const sendAuto = (deviceKey: string, message: string) =>
   ingestNotification(connector, { shopId: BRANCH, deviceKey, body: { event_id: `evt-${++seq}-auto`, app: 'TPBank', message }, settings: AUTO })
 const orderRow = async (id: string) => (await q(`SELECT status, paid_amount, debt_amount, payment_method FROM orders WHERE id = $1 AND tenant_id = $2`, [id, TENANT]))[0]
@@ -486,7 +498,7 @@ test('day reconciliation counts what the phones reported and what became of it',
   const d = await pairDevice()
   await seedOrder('ORD-RC-1', 25000)
   const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-RC-1', fundId: 'PF-BND-BANK', createdBy: 'u' })
-  const auto = await ingestNotification(connector, { shopId: BRANCH, deviceKey: d.deviceKey, body: { event_id: `evt-${++seq}-rc`, app: 'TPBank', message: notice('25,000', request.code) }, settings: { auto_post: true, auto_max_amount: 100000 } })
+  const auto = await ingestNotification(connector, { shopId: BRANCH, deviceKey: d.deviceKey, body: { event_id: `evt-${++seq}-rc`, app: 'TPBank', message: notice('25,000', request.code) }, settings: { enabled: true, auto_post: true, auto_max_amount: 100000 } })
   assert.equal((auto as any).match_status, 'confirmed')
   const pend = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+7,000VND SD: 1,000VND ND: chua ro')
   const rej = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+3,000VND SD: 1,000VND ND: bo qua')
@@ -501,4 +513,26 @@ test('day reconciliation counts what the phones reported and what became of it',
   assert.equal(r.pending_items[0].id, pend)
   assert.equal(r.by_source.iphone?.amount, 25000)
   assert.equal(r.pending_items.some((x) => /SD|1,000/.test(x.content || '')), false, 'no balance in the report')
+
+  // A range: the same day counted once; a range that ends before today's notices is empty
+  const span = await getReconciliation(connector, BRANCH, '2000-01-01', tenantDay)
+  assert.deepEqual([span.received.count, span.from, span.to], [4, '2000-01-01', tenantDay])
+  assert.equal((await getReconciliation(connector, BRANCH, '2000-01-01', '2000-01-07')).received.count, 0)
+})
+
+test('a branch on SePay refuses iPhone notices without storing them (the key stays valid)', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  const before = (await q(`SELECT count(*)::int n FROM bank_signals WHERE device_id = $1`, [d.deviceId]))[0].n
+  const off = await ingestNotification(connector, {
+    shopId: BRANCH, deviceKey: d.deviceKey, settings: { enabled: false, auto_post: true, auto_max_amount: 100000 },
+    body: { event_id: `evt-${++seq}-off`, app: 'TPBank', message: 'TPBank: TK: xxxx1234 PS:+5,000VND SD: 1,000VND ND: sepay mode' },
+  })
+  assert.equal(off.http, 403)
+  assert.equal((await q(`SELECT count(*)::int n FROM bank_signals WHERE device_id = $1`, [d.deviceId]))[0].n, before)
+  const wrongKey = await ingestNotification(connector, {
+    shopId: BRANCH, deviceKey: d.deviceKey + 'x', settings: { enabled: false, auto_post: true, auto_max_amount: 100000 },
+    body: { event_id: `evt-${++seq}-off2`, app: 'TPBank', message: 'TPBank: TK: xxxx1234 PS:+5,000VND' },
+  })
+  assert.equal(wrongKey.http, 401, 'a wrong key learns nothing about the mode')
 })

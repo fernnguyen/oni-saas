@@ -246,7 +246,7 @@ async function sendBankNotifyDigest(shop: any, shopDomainUrl: string): Promise<b
   await dispatchNotification(shop.tenant_id, shop.id, 'BANK_NOTIFY_DIGEST', {
     title: `🧾 Đối soát chuyển khoản - ${shop.name}`,
     message: lines.join('\n'),
-    url: `${shopDomainUrl}/settings/bank-notify`,
+    url: `${shopDomainUrl}/reconcile`,
   });
   return true;
 }

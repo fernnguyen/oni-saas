@@ -171,7 +171,7 @@ export type IngestOutcome =
     }
   | { http: 202; status: 'duplicate' | 'ignored'; reason?: string }
   | {
-      http: 400 | 401 | 409 | 422 | 429; status: 'error'; error: string
+      http: 400 | 401 | 403 | 409 | 422 | 429; status: 'error'; error: string
       /** Internal (never sent back): the device behind a 409/422/429, and why it was suspended now */
       device?: { id: string; name: string }
       suspended?: string
@@ -217,6 +217,10 @@ export async function ingestNotification(
     )
     // Same answer for unknown, revoked and suspended keys: nothing to learn by probing.
     if (!device || device.revoked_at || device.suspended_at) return UNAUTHORIZED
+    // The branch switched to SePay: a genuine phone is told so (nothing is stored), the key stays valid
+    if (input.settings && input.settings.enabled === false) {
+      return { http: 403, status: 'error', error: 'Chi nhánh đang dùng SePay, không nhận thông báo từ iPhone' }
+    }
 
     const [rate] = await tx.query(
       `SELECT count(*)::int AS n FROM bank_signals WHERE tenant_id = $1 AND device_id = $2 AND received_at > ($3::timestamp - interval '1 minute')`,
@@ -396,6 +400,8 @@ export async function resumeDevice(connector: IDataConnector, shopId: string, de
 export interface ReconciliationBucket { count: number; amount: number }
 export interface Reconciliation {
   date: string
+  from: string
+  to: string
   received: ReconciliationBucket
   auto_posted: ReconciliationBucket
   confirmed: ReconciliationBucket
@@ -412,10 +418,11 @@ export interface Reconciliation {
 const bucket = (r: any): ReconciliationBucket => ({ count: Number(r?.n || 0), amount: Number(r?.amt || 0) })
 
 /** Day summary for the owner: what the phones reported and what became of it. `date` is YYYY-MM-DD (GMT+7). */
-export async function getReconciliation(connector: IDataConnector, shopId: string, date: string): Promise<Reconciliation> {
+/** Reconciliation of iPhone notices for the GMT+7 days `from`..`to` (inclusive; `to` defaults to `from`). */
+export async function getReconciliation(connector: IDataConnector, shopId: string, from: string, to: string = from): Promise<Reconciliation> {
   return requireTx(connector).withTransaction(async (tx) => {
     const t = tx.tenantId ?? ''
-    const day = [t, shopId, date]
+    const day = [t, shopId, from, to < from ? from : to]
     const [agg] = await tx.query(
       `SELECT count(*)::int AS n_all, COALESCE(sum(amount), 0) AS a_all,
               count(*) FILTER (WHERE match_status = 'confirmed' AND resolved_by = 'auto')::int AS n_auto,
@@ -429,18 +436,18 @@ export async function getReconciliation(connector: IDataConnector, shopId: strin
               COALESCE(sum(amount) FILTER (WHERE match_status = 'rejected'), 0) AS a_rej
          FROM bank_signals
         WHERE tenant_id = $1 AND branch_id = $2 AND source = 'iphone'
-          AND received_at >= $3::date AND received_at < ($3::date + 1)`,
+          AND received_at >= $3::date AND received_at < ($4::date + 1)`,
       day,
     )
     const [rev] = await tx.query(
       `SELECT count(*)::int AS n, COALESCE(sum(amount), 0) AS amt FROM payment_request_receipts
-        WHERE tenant_id = $1 AND branch_id = $2 AND reversed_at >= $3::date AND reversed_at < ($3::date + 1)`,
+        WHERE tenant_id = $1 AND branch_id = $2 AND reversed_at >= $3::date AND reversed_at < ($4::date + 1)`,
       day,
     )
     const src = await tx.query(
       `SELECT source, count(*)::int AS n, COALESCE(sum(amount), 0) AS amt FROM payment_request_receipts
         WHERE tenant_id = $1 AND branch_id = $2 AND twin_of IS NULL AND reversed_at IS NULL
-          AND created_at >= $3::date AND created_at < ($3::date + 1)
+          AND created_at >= $3::date AND created_at < ($4::date + 1)
         GROUP BY source`,
       day,
     )
@@ -449,7 +456,7 @@ export async function getReconciliation(connector: IDataConnector, shopId: strin
          FROM bank_signals s LEFT JOIN bank_notify_devices d ON d.id = s.device_id AND d.tenant_id = s.tenant_id
         WHERE s.tenant_id = $1 AND s.branch_id = $2 AND s.parse_status = 'ok'
           AND s.match_status IN ('unmatched', 'suggested', 'possible_duplicate')
-          AND s.received_at >= $3::date AND s.received_at < ($3::date + 1)
+          AND s.received_at >= $3::date AND s.received_at < ($4::date + 1)
         ORDER BY s.received_at DESC LIMIT 20`,
       day,
     )
@@ -459,7 +466,9 @@ export async function getReconciliation(connector: IDataConnector, shopId: strin
       [t, shopId],
     )
     return {
-      date,
+      date: from,
+      from,
+      to: to < from ? from : to,
       received: { count: Number(agg?.n_all || 0), amount: Number(agg?.a_all || 0) },
       auto_posted: { count: Number(agg?.n_auto || 0), amount: Number(agg?.a_auto || 0) },
       confirmed: { count: Number(agg?.n_conf || 0), amount: Number(agg?.a_conf || 0) },
@@ -527,16 +536,18 @@ export type ConfirmOutcome =
  */
 export async function confirmSignal(
   connector: IDataConnector,
-  input: { shopId: string; signalId: string; by: string; requestId?: string; canCollectDebt: boolean },
+  input: { shopId: string; signalId: string; by: string; requestId?: string; note?: string; canCollectDebt: boolean },
 ): Promise<ConfirmOutcome> {
   return requireTx(connector).withTransaction((tx) => confirmSignalTx(tx, input))
 }
 
 export async function confirmSignalTx(
   tx: TransactionClient,
-  input: { shopId: string; signalId: string; by: string; requestId?: string; canCollectDebt: boolean },
+  input: { shopId: string; signalId: string; by: string; requestId?: string; note?: string; canCollectDebt: boolean },
 ): Promise<ConfirmOutcome> {
   {
+    const memo = (input.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+    const withNote = (reason: string) => (memo ? `${reason} · Ghi chú: ${memo}` : reason).slice(0, 255)
     const tenantId = tx.tenantId ?? ''
     const now = gmt7()
     const [sig] = await tx.query(
@@ -545,7 +556,8 @@ export async function confirmSignalTx(
       [tenantId, input.shopId, input.signalId],
     )
     if (!sig) throw new PaymentRequestError(404, 'Không tìm thấy thông báo chuyển khoản')
-    if (sig.match_status === 'confirmed' || sig.match_status === 'rejected') {
+    // A dismissed notice can still be assigned later (the cashier changed their mind); a posted one cannot
+    if (sig.match_status === 'confirmed') {
       throw new PaymentRequestError(409, 'Tin này đã được xử lý', 'already_resolved')
     }
     const amount = Number(sig.amount)
@@ -566,7 +578,7 @@ export async function confirmSignalTx(
         `UPDATE bank_signals SET match_status = 'confirmed', payment_request_id = $4, receipt_id = $5, match_reason = $6,
                 resolved_by = $7, resolved_at = $8::timestamp
           WHERE tenant_id = $1 AND branch_id = $2 AND id = $3`,
-        [tenantId, input.shopId, sig.id, req.id, receiptId, reason, input.by, now],
+        [tenantId, input.shopId, sig.id, req.id, receiptId, withNote(reason), input.by, now],
       )
 
     // The same notice from a second paired phone, already confirmed: nothing more to post.
@@ -597,6 +609,7 @@ export async function confirmSignalTx(
       transfer: {
         receiptId, amount, reference: sig.bank_ref || '', source: 'iphone',
         gateway: sig.bank ? `${sig.bank} · iPhone` : 'iPhone',
+        memo: memo || undefined,
       },
       paidAt: sig.received_text,
     })
@@ -664,5 +677,10 @@ export async function rejectSignal(connector: IDataConnector, input: { shopId: s
 // ───────────────────────────── Settings ─────────────────────────────
 // Stored in shop_settings (bank_notify_auto_post, bank_notify_auto_max_amount): see ./settings.ts
 
-export interface BankNotifySettings { auto_post: boolean; auto_max_amount: number }
-export const DEFAULT_SETTINGS: BankNotifySettings = { auto_post: true, auto_max_amount: 10_000_000 }
+export interface BankNotifySettings {
+  /** The branch confirms transfers with iPhones (true) or SePay (false); only one source at a time */
+  enabled: boolean
+  auto_post: boolean
+  auto_max_amount: number
+}
+export const DEFAULT_SETTINGS: BankNotifySettings = { enabled: false, auto_post: true, auto_max_amount: 10_000_000 }

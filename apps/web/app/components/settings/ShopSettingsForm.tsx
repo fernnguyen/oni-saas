@@ -7,7 +7,10 @@ import { BANKS } from '@/lib/constants/banks';
 import { getVerticalConfig, VERTICAL_REGISTRY, INDUSTRY_TYPES, type IndustryType } from '@oni/core';
 import { useConfirm } from '@/app/components/ui/ConfirmProvider';
 import { IndustryIcon } from '../layout/IndustryIcon';
-import { Pencil, X } from 'lucide-react';
+import { Pencil, X, Smartphone, Zap } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { BankNotifySetup } from '@/app/components/bankNotify/BankNotifySetup';
+import { fetchJson as fetchBankNotify, settingsKey as bankNotifyKey, useSettingsQueryFn as bankNotifyQueryFn, type BankNotifySettingsDTO } from '@/app/components/bankNotify/shared';
 import { saveNotificationSettings, generatePairingCode, checkSharedBotConnection, clearPairingCode, revokeSharedBotConnection } from '@/app/t/[slug]/settings/notificationsActions';
 import {
   HRM_NOTIFICATION_EVENTS,
@@ -256,6 +259,49 @@ export function ShopSettingsForm({
   const [activeTab, setActiveTab] = useState<'general' | 'inventory-and-pos' | 'debt' | 'sepay' | 'crm' | 'notification' | 'payment-methods' | 'data-manage' | 'tax-profile'>((initialTab as any) || 'general');
 
   const [isIndustryUnlocked, setIsIndustryUnlocked] = useState(false);
+
+  // Đối soát tự động: one source confirms transfers — SePay webhook or the owner's paired iPhones
+  const queryClient = useQueryClient();
+  const bankNotifyQ = useQuery({ queryKey: bankNotifyKey(shop.id), queryFn: bankNotifyQueryFn(shop.id), enabled: activeTab === 'sepay' });
+  const confirmSource: 'sepay' | 'iphone' = bankNotifyQ.data?.enabled ? 'iphone' : 'sepay';
+  const [switchingSource, setSwitchingSource] = useState(false);
+  async function chooseConfirmSource(next: 'sepay' | 'iphone') {
+    if (next === confirmSource || switchingSource || !bankNotifyQ.data) return;
+    if (!bankNotifyQ.data.is_owner) {
+      toast.error('Chỉ chủ shop được đổi cách xác nhận tiền về');
+      return;
+    }
+    await confirm({
+      title: next === 'iphone' ? 'Chuyển sang iPhone của chủ shop?' : 'Chuyển sang SePay?',
+      description: next === 'iphone'
+        ? (showWebhook ? 'Webhook SePay sẽ bị tắt và xoá khoá. ' : '') +
+          'ONI chỉ nhận thông báo chuyển khoản từ các iPhone chủ shop kết nối.'
+        : 'ONI ngừng nhận thông báo từ iPhone (các máy đã kết nối vẫn được giữ để bật lại sau). Sau đó bật Webhook SePay bên dưới và bấm Lưu.',
+      confirmLabel: 'Chuyển',
+      onConfirm: async () => {
+        setSwitchingSource(true);
+        try {
+          const r = await fetchBankNotify<{ data: BankNotifySettingsDTO }>(`/api/shops/${shop.id}/bank-notify/settings`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: next === 'iphone' }),
+          });
+          queryClient.setQueryData(bankNotifyKey(shop.id), r.data);
+          if (next === 'iphone') {
+            // The server cleared the SePay token; keep the form in step so a later Save does not bring it back
+            setShowWebhook(false);
+            setForm((f) => ({ ...f, sepay_webhook_token: '', sepay_auth_method: 'token_query', sepay_hmac_key: '', sepay_api_key: '', sepay_bank_filter: '', sepay_transaction_type: 'all' }));
+          }
+          toast.success(next === 'iphone' ? 'Đã chuyển sang iPhone của chủ shop' : 'Đã chuyển sang SePay');
+        } catch (e) {
+          toast.error((e as Error).message);
+          throw e;
+        } finally {
+          setSwitchingSource(false);
+        }
+      },
+    });
+  }
   const [isEditingIndustry, setIsEditingIndustry] = useState(false);
 
   const router = useRouter();
@@ -770,6 +816,10 @@ export function ShopSettingsForm({
           industry_type: form.industry_type || undefined,
           print_bilingual: form.print_bilingual,
           show_brand_attribution: form.show_brand_attribution,
+          bank_code: form.bank_code,
+          bank_account_number: form.bank_account_number,
+          bank_account_name: form.bank_account_name,
+          qr_template: form.qr_template,
         };
       } else if (tab === 'sales') {
         payload = {
@@ -798,11 +848,6 @@ export function ShopSettingsForm({
         };
       } else if (tab === 'sepay') {
         payload = {
-          bank_code: form.bank_code,
-          bank_account_number: form.bank_account_number,
-          bank_account_name: form.bank_account_name,
-          qr_template: form.qr_template,
-          receipt_footer: form.receipt_footer || undefined,
           sepay_webhook_token: form.sepay_webhook_token || undefined,
           sepay_auth_method: form.sepay_auth_method,
           sepay_hmac_key: form.sepay_hmac_key || null,
@@ -1001,13 +1046,13 @@ export function ShopSettingsForm({
           },
           { 
             id: 'sepay', 
-            label: 'Đối soát tự động (SePay)', 
+            label: 'Đối soát tự động', 
             icon: (
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
             ), 
-            desc: 'Cổng đối soát VietQR & Webhook', 
+            desc: 'Xác nhận tiền về: SePay hoặc iPhone', 
             permission: canManageQr 
           },
           { 
@@ -1196,6 +1241,89 @@ export function ShopSettingsForm({
                   />
                 </Field>
               </div>
+            </Section>
+
+            <Section
+              title="Tài khoản ngân hàng dự phòng cho VietQR"
+              description="Chỉ dùng khi Sổ quỹ chưa có quỹ ngân hàng nào có số tài khoản"
+            >
+              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
+                Mã QR thanh toán trên POS, hoá đơn và QR thu nợ được tạo từ <b>tài khoản của quỹ ngân hàng trong Sổ quỹ</b>
+                {' '}(quỹ được chọn khi thanh toán, hoặc quỹ mặc định), không phải từ tài khoản ở đây.
+                Tài khoản này chỉ là dự phòng để POS và hoá đơn vẫn hiện QR khi Sổ quỹ chưa có quỹ ngân hàng có số tài khoản.
+                QR có mã ONI (tự gạch nợ) luôn cần quỹ ngân hàng trong Sổ quỹ.
+              </div>
+              <Field label="Ngân hàng" hint="Muốn đổi tài khoản nhận tiền thật, sửa quỹ ngân hàng trong Sổ quỹ">
+                <select
+                  value={form.bank_code}
+                  onChange={(e) => set('bank_code', e.target.value)}
+                  disabled={!canManage}
+                  className={inputCls}
+                >
+                  <option value="">-- Chọn ngân hàng --</option>
+                  {BANKS.map((bank: any) => (
+                    <option key={bank.code} value={bank.code}>
+                      {bank.shortName} - {bank.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              
+              {form.bank_code && (
+                <div className="border-t border-slate-100 pt-4 mt-4 lg:flex lg:gap-6">
+                  <div className="flex-1 space-y-4">
+                    <Field label="Số tài khoản">
+                      <input
+                        value={form.bank_account_number}
+                        onChange={(e) => set('bank_account_number', e.target.value)}
+                        disabled={!canManage}
+                        className={inputCls}
+                        placeholder="0123456789"
+                      />
+                    </Field>
+                    <Field label="Tên chủ tài khoản">
+                      <input
+                        value={form.bank_account_name}
+                        onChange={(e) => set('bank_account_name', e.target.value)}
+                        disabled={!canManage}
+                        className={inputCls}
+                        placeholder="NGUYEN VAN A"
+                        style={{ textTransform: 'uppercase' }}
+                      />
+                    </Field>
+                    <Field label="Giao diện QR">
+                      <select
+                        value={form.qr_template}
+                        onChange={(e) => set('qr_template', e.target.value)}
+                        disabled={!canManage}
+                        className={inputCls}
+                      >
+                        <option value="compact2">Compact 2 (Kèm Logo, Thông tin chuyển khoản)</option>
+                        <option value="compact">Compact (QR kèm logo)</option>
+                        <option value="qr_only">QR Only (Chỉ ảnh QR)</option>
+                        <option value="print">Print (Đầy đủ thông tin)</option>
+                      </select>
+                    </Field>
+                  </div>
+
+                  <div className="w-full lg:w-48 xl:w-56 mt-6 lg:mt-0 flex flex-col items-center border-l-0 lg:border-l border-slate-100 lg:pl-6">
+                    <span className="text-xs font-semibold text-slate-400 uppercase mb-3 text-center block w-full tracking-wider">Xem trước VietQR</span>
+                    {form.bank_account_number && form.bank_account_name ? (
+                      <div className="bg-slate-50 p-2 rounded-xl border border-slate-200 flex-shrink-0">
+                        <img 
+                          src={`https://img.vietqr.io/image/${form.bank_code}-${form.bank_account_number}-${form.qr_template}.png?amount=990000&addInfo=ONIAB12CD34&accountName=${encodeURIComponent(form.bank_account_name)}`} 
+                          alt="VietQR Preview" 
+                          className="w-full max-w-[200px] h-auto rounded-lg shadow-sm"
+                        />
+                      </div>
+                    ) : (
+                      <div className="text-xs text-slate-500 italic text-center p-4 bg-slate-50 rounded-xl border border-slate-200 border-dashed w-full h-full flex items-center justify-center min-h-[150px]">
+                        Nhập số TK và Tên để xem trước.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </Section>
 
             <Section title="Ngành kinh doanh chi nhánh" description="Cấu hình nghiệp vụ và giao diện bán hàng chuyên biệt cho chi nhánh này">
@@ -1715,96 +1843,50 @@ export function ShopSettingsForm({
             
             {/* Section: Thông tin ngân hàng nhận tiền */}
             <form onSubmit={(e) => { e.preventDefault(); handleSaveSubForm('sepay'); }} className="space-y-6">
-              <Section title="Tài khoản Ngân hàng nhận VietQR" description="Dùng để sinh mã chuyển khoản động tại POS và làm tài khoản đối soát">
-                <Field label="Ngân hàng nhận thanh toán" hint="Chọn ngân hàng của chi nhánh">
-                  <select
-                    value={form.bank_code}
-                    onChange={(e) => set('bank_code', e.target.value)}
-                    disabled={!canManage}
-                    className={inputCls}
-                  >
-                    <option value="">-- Chọn ngân hàng --</option>
-                    {BANKS.map((bank: any) => (
-                      <option key={bank.code} value={bank.code}>
-                        {bank.shortName} - {bank.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                
-                {form.bank_code && (
-                  <div className="border-t border-slate-100 pt-4 mt-4 lg:flex lg:gap-6">
-                    <div className="flex-1 space-y-4">
-                      <Field label="Số tài khoản">
-                        <input
-                          value={form.bank_account_number}
-                          onChange={(e) => set('bank_account_number', e.target.value)}
-                          disabled={!canManage}
-                          className={inputCls}
-                          placeholder="0123456789"
-                        />
-                      </Field>
-                      <Field label="Tên chủ tài khoản">
-                        <input
-                          value={form.bank_account_name}
-                          onChange={(e) => set('bank_account_name', e.target.value)}
-                          disabled={!canManage}
-                          className={inputCls}
-                          placeholder="NGUYEN VAN A"
-                          style={{ textTransform: 'uppercase' }}
-                        />
-                      </Field>
-                      <Field label="Giao diện QR">
-                        <select
-                          value={form.qr_template}
-                          onChange={(e) => set('qr_template', e.target.value)}
-                          disabled={!canManage}
-                          className={inputCls}
-                        >
-                          <option value="compact2">Compact 2 (Kèm Logo, Thông tin chuyển khoản)</option>
-                          <option value="compact">Compact (QR kèm logo)</option>
-                          <option value="qr_only">QR Only (Chỉ ảnh QR)</option>
-                          <option value="print">Print (Đầy đủ thông tin)</option>
-                        </select>
-                      </Field>
-                    </div>
-
-                    <div className="w-full lg:w-48 xl:w-56 mt-6 lg:mt-0 flex flex-col items-center border-l-0 lg:border-l border-slate-100 lg:pl-6">
-                      <span className="text-xs font-semibold text-slate-400 uppercase mb-3 text-center block w-full tracking-wider">Xem trước VietQR</span>
-                      {form.bank_account_number && form.bank_account_name ? (
-                        <div className="bg-slate-50 p-2 rounded-xl border border-slate-200 flex-shrink-0">
-                          <img 
-                            src={`https://img.vietqr.io/image/${form.bank_code}-${form.bank_account_number}-${form.qr_template}.png?amount=990000&addInfo=ONIAB12CD34&accountName=${encodeURIComponent(form.bank_account_name)}`} 
-                            alt="VietQR Preview" 
-                            className="w-full max-w-[200px] h-auto rounded-lg shadow-sm"
-                          />
-                        </div>
-                      ) : (
-                        <div className="text-xs text-slate-500 italic text-center p-4 bg-slate-50 rounded-xl border border-slate-200 border-dashed w-full h-full flex items-center justify-center min-h-[150px]">
-                          Nhập số TK và Tên để xem trước.
-                        </div>
-                      )}
-                    </div>
-                  </div>
+              {/* Section: which source confirms transfers (only one) */}
+              <Section
+                id="confirm-source"
+                title="Cách xác nhận tiền về"
+                description="Chọn một trong hai. ONI dùng nguồn này để tự gạch nợ đơn và công nợ khách khi khách chuyển khoản vào tài khoản ngân hàng trong Sổ quỹ"
+              >
+                <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Cách xác nhận tiền về">
+                  {([
+                    { id: 'sepay', icon: <Zap className="h-5 w-5" />, title: 'SePay', desc: 'Ngân hàng báo qua webhook SePay. Cần tài khoản SePay.' },
+                    { id: 'iphone', icon: <Smartphone className="h-5 w-5" />, title: 'iPhone của chủ shop', desc: 'Phím tắt trên iPhone chuyển tiếp thông báo chuyển khoản ngân hàng. Không cần dịch vụ ngoài.' },
+                  ] as const).map((opt) => {
+                    const active = confirmSource === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        aria-label={opt.title}
+                        disabled={!bankNotifyQ.data || switchingSource}
+                        onClick={() => chooseConfirmSource(opt.id)}
+                        className={`flex items-start gap-3 rounded-xl border p-4 text-left transition-colors disabled:opacity-60 ${
+                          active ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <span className={`mt-0.5 ${active ? 'text-primary' : 'text-slate-400'}`}>{opt.icon}</span>
+                        <span className="min-w-0">
+                          <span className="flex items-center gap-2 font-semibold text-slate-900">
+                            {opt.title}
+                            {active && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-white">Đang dùng</span>}
+                          </span>
+                          <span className="mt-0.5 block text-xs text-slate-500">{opt.desc}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {bankNotifyQ.data && !bankNotifyQ.data.is_owner && (
+                  <p className="mt-2 text-xs text-slate-500">Chỉ chủ shop được đổi cách xác nhận tiền về.</p>
                 )}
               </Section>
 
-              {/* Section: iPhone transaction notices (alternative to SePay) */}
-              <Section
-                id="bank-notify"
-                title="Thông báo chuyển khoản từ iPhone"
-                description="Không dùng SePay? iPhone của chủ shop chuyển tiếp thông báo chuyển khoản ngân hàng về ONI để tự gạch nợ đơn và công nợ khách"
-              >
-                <a
-                  href={`/${shop.slug}/settings/bank-notify`}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm hover:border-orange-300 hover:bg-orange-50/40 transition-colors"
-                >
-                  <span className="text-slate-700">Kết nối iPhone, bật/tắt tự ghi sổ, xem và xử lý các giao dịch đã nhận</span>
-                  <span className="shrink-0 font-semibold text-orange-600">Mở cài đặt →</span>
-                </a>
-              </Section>
-
               {/* Section: Webhook SEPay */}
+              {confirmSource === 'sepay' && (
               <Section
                 id="sepay-config"
                 title="Cấu hình Cổng đối soát Webhook SEPay"
@@ -1980,15 +2062,16 @@ export function ShopSettingsForm({
                   )}
                 </div>
               </Section>
+              )}
 
-              {canManageQr && (
+              {canManageQr && confirmSource === 'sepay' && (
                 <div className="flex items-center gap-3 bg-white border border-slate-200 p-4 rounded-2xl shadow-xs">
                   <button
                     type="submit"
                     disabled={tabState === 'saving'}
                     className="cursor-pointer rounded-xl bg-primary px-6 py-2.5 text-sm font-medium text-white hover:bg-primary-dark disabled:opacity-60 transition-all active:scale-95 shadow-sm shadow-primary/20"
                   >
-                    {tabState === 'saving' ? 'Đang lưu...' : 'Lưu Cài đặt Đối soát & VietQR'}
+                    {tabState === 'saving' ? 'Đang lưu...' : 'Lưu cấu hình SePay'}
                   </button>
                   {tabState === 'saved' && (
                     <p className="text-xs text-green-600 font-semibold flex items-center gap-1.5">
@@ -2010,11 +2093,21 @@ export function ShopSettingsForm({
               )}
             </form>
 
+            {confirmSource === 'iphone' && (
+              <Section
+                id="bank-notify"
+                title="iPhone nhận thông báo chuyển khoản"
+                description="Kết nối iPhone, chọn tự ghi sổ hay duyệt tay. Các thông báo đã nhận xem ở Tài chính › Đối soát chuyển khoản"
+              >
+                <BankNotifySetup shopId={shop.id} isOwner={!!bankNotifyQ.data?.is_owner} reconcileHref={`/${shop.slug}/reconcile`} />
+              </Section>
+            )}
+
             {/* Khung Kiểm thử & Giả lập Webhook (Simulator Console) */}
             {showWebhook && form.sepay_webhook_token && (
               <Section 
                 title="Khung kiểm thử & Giả lập Webhook (Live Webhook Simulator)" 
-                description="Bắn tín hiệu giao dịch chuyển khoản giả lập cục bộ để kiểm tra tự động đối soát gạch nợ"
+                description="Bắn tín hiệu giao dịch chuyển khoản giả lập cục bộ để kiểm tra tự động đối soát chuyển khoản"
               >
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
