@@ -1,8 +1,10 @@
-import { createHash, randomBytes } from 'crypto'
+import { createHash, createHmac, randomBytes } from 'crypto'
 import type { IDataConnector, TransactionClient } from '@oni/adapters'
 import { extractRequestCodes } from '../paymentRequests/codes'
-import { gmt7, PaymentRequestError, supportsPaymentRequests } from '../paymentRequests/service'
-import { accountMatches, parseBankNotice } from './parser'
+import {
+  gmt7, PaymentRequestError, reversePaymentReceiptTx, settlePaymentRequestTx, supportsPaymentRequests, type SettleResult,
+} from '../paymentRequests/service'
+import { accountMatches, parseBankNotice, redactBalance } from './parser'
 
 /**
  * iPhone Shortcut bank notifications — P2 of docs/IPHONE-SHORTCUT-PAYMENT-PLAN.md.
@@ -36,7 +38,7 @@ export function shopIdFromDeviceKey(key: string): string | null {
 type TxConnector = IDataConnector & { withTransaction: NonNullable<IDataConnector['withTransaction']> }
 function requireTx(connector: IDataConnector): TxConnector {
   if (!supportsPaymentRequests(connector)) {
-    throw new PaymentRequestError(501, 'Kết nối dữ liệu hiện tại chưa hỗ trợ thiết bị báo tiền', 'unsupported_connector')
+    throw new PaymentRequestError(501, 'Kết nối dữ liệu hiện tại chưa hỗ trợ nhận thông báo chuyển khoản từ iPhone', 'unsupported_connector')
   }
   return connector
 }
@@ -154,7 +156,11 @@ export interface IngestBody {
 }
 
 export type IngestOutcome =
-  | { http: 202; status: 'received'; signal_id: string; match_status: string; amount: number | null; match_reason: string | null; device_name: string }
+  | {
+      http: 202; status: 'received'; signal_id: string; match_status: string; amount: number | null; match_reason: string | null; device_name: string
+      /** Set when the notice was posted straight to the ledger (auto mode) */
+      posted?: Extract<SettleResult, { kind: 'posted' }>
+    }
   | { http: 202; status: 'duplicate' | 'ignored'; reason?: string }
   | { http: 400 | 401 | 409 | 422 | 429; status: 'error'; error: string }
 
@@ -180,7 +186,7 @@ const UNAUTHORIZED: IngestOutcome = { http: 401, status: 'error', error: 'Unauth
 
 export async function ingestNotification(
   connector: IDataConnector,
-  input: { shopId: string; deviceKey: string; body: IngestBody },
+  input: { shopId: string; deviceKey: string; body: IngestBody; settings?: BankNotifySettings },
 ): Promise<IngestOutcome> {
   const c = requireTx(connector)
   const keyHash = sha256(input.deviceKey)
@@ -217,26 +223,37 @@ export async function ingestNotification(
       return { http: 422, status: 'error', error: 'Tài khoản trong tin không khớp tài khoản đã gắn với thiết bị' }
     }
 
+    // The account balance is private to the owner and never needed: mask it before anything is stored.
+    const balance = parsed.ok ? parsed.balanceAfter : null
+    const amountRead = parsed.ok ? parsed.amount : null
+    const storedMessage = redactBalance(body.message, balance, amountRead)
+    const storedContent = parsed.ok && parsed.content ? redactBalance(parsed.content, balance, amountRead) : null
+
     const signalId = `BSG-${randomBytes(9).toString('base64url')}`
-    const eventHash = sha256(body.event_id)
-    const payloadHash = sha256(body.message)
+    // The Shortcut's event_id is a hash of the original notice (balance included). Keyed with the raw device
+    // key, which the database never holds, so the stored value cannot be brute-forced back to the balance.
+    const eventHash = createHmac('sha256', input.deviceKey).update(body.event_id).digest('hex')
+    // Hash of the masked text: a hash of the original would let the balance be brute-forced back
+    const payloadHash = sha256(storedMessage)
 
     // Match: a live payment request whose ONI code is in the content → suggestion (P3 confirms)
     let matchStatus = 'unmatched'
     let requestId: string | null = null
+    let requestOpen = false
     let reason: string | null = parsed.ok ? null : `Không đọc được tin (${parsed.reason})`
     if (parsed.ok) {
       const fromContent = extractRequestCodes(parsed.content)
       const codes = fromContent.length ? fromContent : extractRequestCodes(body.message)
       if (codes.length) {
         const [req] = await tx.query(
-          `SELECT id, code, amount, paid_amount, status FROM payment_requests
+          `SELECT id, code, amount, paid_amount, status, (expires_at > $4::timestamp) AS live FROM payment_requests
             WHERE tenant_id = $1 AND branch_id = $2 AND code = ANY($3::varchar[]) AND status <> 'cancelled'
             ORDER BY created_at DESC LIMIT 1`,
-          [tenantId, input.shopId, codes],
+          [tenantId, input.shopId, codes, now],
         )
         if (req) {
           matchStatus = 'suggested'
+          requestOpen = !!req.live && (req.status === 'pending' || req.status === 'partially_paid') && codes.length === 1
           requestId = req.id
           const left = Math.max(0, Number(req.amount) - Number(req.paid_amount))
           reason = `Khớp mã ${req.code}: báo ${parsed.amount.toLocaleString('vi-VN')}đ, yêu cầu còn ${left.toLocaleString('vi-VN')}đ`
@@ -261,15 +278,15 @@ export async function ingestNotification(
     const inserted = await tx.query(
       `INSERT INTO bank_signals
          (tenant_id, id, branch_id, source, device_id, event_hash, payload_hash, app, bank, account_tail, direction, amount,
-          balance_after, content, bank_ref, occurred_at, parse_status, match_status, payment_request_id, match_reason, message, received_at)
-       VALUES ($1, $2, $3, 'iphone', $4, $5, $6, $7, $8, $9, $10, $11::numeric, $12::numeric, $13, $14, $15, $16, $17, $18, $19, $20, $21::timestamp)
+          content, bank_ref, occurred_at, parse_status, match_status, payment_request_id, match_reason, message, received_at)
+       VALUES ($1, $2, $3, 'iphone', $4, $5, $6, $7, $8, $9, $10, $11::numeric, $12, $13, $14, $15, $16, $17, $18, $19, $20::timestamp)
        ON CONFLICT (tenant_id, device_id, event_hash) DO NOTHING
        RETURNING id`,
       [tenantId, signalId, input.shopId, device.id, eventHash, payloadHash, body.app || null,
         parsed.bank, parsed.ok ? parsed.accountTail : null, parsed.ok ? parsed.direction : null,
-        parsed.ok ? String(parsed.amount) : null, parsed.ok && parsed.balanceAfter !== null ? String(parsed.balanceAfter) : null,
-        parsed.ok ? parsed.content : null, parsed.ok ? parsed.bankRef : null, parsed.ok ? parsed.occurredAt : null,
-        parsed.ok ? 'ok' : 'failed', matchStatus, requestId, reason, body.message, now],
+        parsed.ok ? String(parsed.amount) : null,
+        storedContent, parsed.ok ? parsed.bankRef : null, parsed.ok ? parsed.occurredAt : null,
+        parsed.ok ? 'ok' : 'failed', matchStatus, requestId, reason, storedMessage, now],
     )
     if (!inserted[0]) {
       const [prev] = await tx.query(
@@ -279,6 +296,26 @@ export async function ingestNotification(
       return prev?.payload_hash === payloadHash
         ? { http: 202, status: 'duplicate' }
         : { http: 409, status: 'error', error: 'event_id đã dùng cho một tin khác' }
+    }
+    // Auto mode: a notice from the owner's paired phone that names exactly one open QR, on the bound
+    // account, under the per-transfer limit, is posted at once (same path as a person confirming).
+    if (parsed.ok && matchStatus === 'suggested' && requestOpen && parsed.accountTail && requestId) {
+      // No settings passed → manual (the ingest route always passes the shop's settings)
+      const settings = input.settings ?? { auto_post: false, auto_max_amount: 0 }
+      if (settings.auto_post && parsed.amount <= settings.auto_max_amount) {
+        const out = await confirmSignalTx(tx, {
+          shopId: input.shopId, signalId, by: AUTO_ACTOR, canCollectDebt: true,
+        })
+        return {
+          http: 202, status: 'received', signal_id: signalId, match_status: 'confirmed',
+          amount: parsed.amount, match_reason: out.status === 'posted' ? `Tự ghi sổ vào ${out.code}` : out.reason,
+          device_name: device.name, posted: out.status === 'posted' ? out.result : undefined,
+        }
+      }
+      if (settings.auto_post) reason = `${reason}. Vượt ngưỡng tự ghi sổ ${settings.auto_max_amount.toLocaleString('vi-VN')}đ, cần xác nhận`
+    }
+    if (reason !== null) {
+      await tx.query(`UPDATE bank_signals SET match_reason = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, signalId, reason])
     }
     return {
       http: 202, status: 'received', signal_id: signalId, match_status: matchStatus,
@@ -290,7 +327,7 @@ export async function ingestNotification(
 export async function listSignals(
   connector: IDataConnector,
   shopId: string,
-  filter: { status?: string; limit?: number } = {},
+  filter: { status?: string; requestId?: string; limit?: number } = {},
 ) {
   const c = requireTx(connector)
   return c.withTransaction(async (tx) => {
@@ -304,12 +341,13 @@ export async function listSignals(
     const params: unknown[] = [tenantId, shopId]
     let where = 's.tenant_id = $1 AND s.branch_id = $2'
     if (filter.status) { params.push(filter.status); where += ` AND s.match_status = $${params.length}` }
+    if (filter.requestId) { params.push(filter.requestId); where += ` AND s.payment_request_id = $${params.length}` }
     params.push(Math.min(200, Math.max(1, filter.limit ?? 50)))
     return tx.query(
       `SELECT s.id, s.source, s.device_id, d.name AS device_name, s.app, s.bank, s.account_tail, s.direction, s.amount,
-              s.balance_after, s.content, s.bank_ref, s.occurred_at, s.parse_status, s.match_status, s.payment_request_id,
+              s.content, s.bank_ref, s.occurred_at, s.parse_status, s.match_status, s.payment_request_id,
               r.code AS request_code, r.order_no AS request_order_no, r.customer_name AS request_customer_name,
-              s.match_reason, s.message, s.received_at
+              s.match_reason, s.message, s.received_at, s.receipt_id, s.resolved_by, s.resolved_at, r.kind AS request_kind
          FROM bank_signals s
          LEFT JOIN bank_notify_devices d ON d.id = s.device_id AND d.tenant_id = s.tenant_id
          LEFT JOIN payment_requests r ON r.id = s.payment_request_id AND r.tenant_id = s.tenant_id
@@ -320,3 +358,158 @@ export async function listSignals(
     )
   })
 }
+
+// ───────────────────────────── Confirm / reject (P3) ─────────────────────────────
+
+export const AUTO_ACTOR = 'auto'
+
+export type ConfirmOutcome =
+  | { status: 'posted'; code: string; result: Extract<SettleResult, { kind: 'posted' }> }
+  | { status: 'already_posted'; code: string; reason: string; result?: SettleResult }
+
+/**
+ * A person confirms an iPhone report: only now does money hit the ledger, through the same
+ * settlement as SePay (one transaction; receipt id IPH-<signal> so a double click posts once).
+ * `requestId` assigns an unmatched report to an open payment request by hand.
+ */
+export async function confirmSignal(
+  connector: IDataConnector,
+  input: { shopId: string; signalId: string; by: string; requestId?: string; canCollectDebt: boolean },
+): Promise<ConfirmOutcome> {
+  return requireTx(connector).withTransaction((tx) => confirmSignalTx(tx, input))
+}
+
+export async function confirmSignalTx(
+  tx: TransactionClient,
+  input: { shopId: string; signalId: string; by: string; requestId?: string; canCollectDebt: boolean },
+): Promise<ConfirmOutcome> {
+  {
+    const tenantId = tx.tenantId ?? ''
+    const now = gmt7()
+    const [sig] = await tx.query(
+      `SELECT *, to_char(received_at, 'YYYY-MM-DD HH24:MI:SS') AS received_text
+         FROM bank_signals WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 FOR UPDATE`,
+      [tenantId, input.shopId, input.signalId],
+    )
+    if (!sig) throw new PaymentRequestError(404, 'Không tìm thấy thông báo chuyển khoản')
+    if (sig.match_status === 'confirmed' || sig.match_status === 'rejected') {
+      throw new PaymentRequestError(409, 'Tin này đã được xử lý', 'already_resolved')
+    }
+    const amount = Number(sig.amount)
+    if (sig.parse_status !== 'ok' || sig.direction !== 'in' || !(amount > 0)) {
+      throw new PaymentRequestError(422, 'Tin không có số tiền vào, không thể ghi sổ')
+    }
+    const targetId = input.requestId || sig.payment_request_id
+    if (!targetId) throw new PaymentRequestError(400, 'Chọn yêu cầu thanh toán (mã ONI…) để gán khoản tiền này')
+    const [req] = await tx.query(
+      `SELECT id, code, kind FROM payment_requests WHERE tenant_id = $1 AND branch_id = $2 AND id = $3`,
+      [tenantId, input.shopId, targetId],
+    )
+    if (!req) throw new PaymentRequestError(404, 'Không tìm thấy yêu cầu thanh toán')
+    if (req.kind === 'debt' && !input.canCollectDebt) throw new PaymentRequestError(403, 'Bạn không có quyền thu nợ')
+
+    const resolve = (reason: string, receiptId: string | null) =>
+      tx.query(
+        `UPDATE bank_signals SET match_status = 'confirmed', payment_request_id = $4, receipt_id = $5, match_reason = $6,
+                resolved_by = $7, resolved_at = $8::timestamp
+          WHERE tenant_id = $1 AND branch_id = $2 AND id = $3`,
+        [tenantId, input.shopId, sig.id, req.id, receiptId, reason, input.by, now],
+      )
+
+    // The same notice from a second paired phone, already confirmed: nothing more to post.
+    const [phoneTwin] = await tx.query(
+      `SELECT id, receipt_id FROM bank_signals
+        WHERE tenant_id = $1 AND branch_id = $2 AND id <> $3 AND match_status = 'confirmed' AND device_id <> $4
+          AND amount = $5::numeric AND COALESCE(content, '') = COALESCE($6, '')
+          AND received_at BETWEEN ($7::timestamp - interval '5 minutes') AND ($7::timestamp + interval '5 minutes')
+        LIMIT 1`,
+      [tenantId, input.shopId, sig.id, sig.device_id, String(amount), sig.content, sig.received_text],
+    )
+    if (phoneTwin) {
+      const reason = `Trùng tin ${phoneTwin.id} từ thiết bị khác, đã ghi sổ một lần`
+      await resolve(reason, phoneTwin.receipt_id)
+      return { status: 'already_posted', code: req.code, reason }
+    }
+
+    // One receipt per confirmation; after an undo the same notice gets a fresh one (IPH-<id>-2, …)
+    const base = `IPH-${sig.id}`
+    const [prior] = await tx.query(
+      `SELECT count(*)::int AS n FROM payment_request_receipts WHERE tenant_id = $1 AND (id = $2 OR id LIKE $2 || '-%')`,
+      [tenantId, base],
+    )
+    const receiptId = prior?.n ? `${base}-${prior.n + 1}` : base
+    const result = await settlePaymentRequestTx(tx, {
+      shopId: input.shopId,
+      code: req.code,
+      transfer: {
+        receiptId, amount, reference: sig.bank_ref || '', source: 'iphone',
+        gateway: sig.bank ? `${sig.bank} · iPhone` : 'iPhone',
+      },
+      paidAt: sig.received_text,
+    })
+    if (result.kind === 'no_request') throw new PaymentRequestError(404, 'Không tìm thấy yêu cầu thanh toán')
+    if (result.kind === 'closed') throw new PaymentRequestError(409, 'Yêu cầu thanh toán đã huỷ, không ghi sổ', 'request_closed')
+    if (result.kind === 'duplicate') {
+      const reason = result.twinOf ? `Đã ghi sổ qua SePay (${result.twinOf}), không ghi lại` : 'Khoản này đã được ghi sổ trước đó'
+      await resolve(reason, receiptId)
+      return { status: 'already_posted', code: req.code, reason, result }
+    }
+    await resolve(input.by === AUTO_ACTOR ? `Tự ghi sổ vào ${req.code}` : `Đã ghi sổ vào ${req.code}`, receiptId)
+    return { status: 'posted', code: req.code, result }
+  }
+}
+
+/**
+ * Undo a confirmation made by mistake (wrong QR, money that never arrived). The ledger is put back
+ * from the receipt's journal and the notice returns to the inbox, unmatched, to be assigned again.
+ */
+export async function reverseSignal(
+  connector: IDataConnector,
+  input: { shopId: string; signalId: string; by: string; note?: string },
+) {
+  return requireTx(connector).withTransaction(async (tx) => {
+    const tenantId = tx.tenantId ?? ''
+    const [sig] = await tx.query(
+      `SELECT id, match_status, receipt_id FROM bank_signals WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 FOR UPDATE`,
+      [tenantId, input.shopId, input.signalId],
+    )
+    if (!sig) throw new PaymentRequestError(404, 'Không tìm thấy thông báo chuyển khoản')
+    if (sig.match_status !== 'confirmed') throw new PaymentRequestError(409, 'Thông báo này chưa được ghi sổ')
+    let reversed: Awaited<ReturnType<typeof reversePaymentReceiptTx>> | null = null
+    // Only the receipt this notice created is undone; a notice resolved as a duplicate of another
+    // notice / of SePay simply goes back to the inbox.
+    if (sig.receipt_id && String(sig.receipt_id).startsWith(`IPH-${sig.id}`)) {
+      reversed = await reversePaymentReceiptTx(tx, { shopId: input.shopId, receiptId: sig.receipt_id, by: input.by, note: input.note })
+    }
+    const amount = reversed?.kind === 'reversed' ? reversed.amount : 0
+    await tx.query(
+      `UPDATE bank_signals SET match_status = 'unmatched', payment_request_id = NULL, receipt_id = NULL,
+              resolved_by = NULL, resolved_at = NULL, match_reason = $4
+        WHERE tenant_id = $1 AND branch_id = $2 AND id = $3`,
+      [tenantId, input.shopId, sig.id,
+        amount > 0 ? `Đã hoàn tác ghi sổ ${amount.toLocaleString('vi-VN')}đ, chờ gán lại` : 'Đã bỏ xác nhận, chờ gán lại'],
+    )
+    return { amount, request: reversed?.kind === 'reversed' ? reversed.request : null }
+  })
+}
+
+export async function rejectSignal(connector: IDataConnector, input: { shopId: string; signalId: string; by: string; reason?: string }) {
+  const c = requireTx(connector)
+  return c.withTransaction(async (tx) => {
+    const rows = await tx.query(
+      `UPDATE bank_signals SET match_status = 'rejected', resolved_by = $4, resolved_at = $5::timestamp,
+              match_reason = COALESCE($6, match_reason)
+        WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 AND match_status NOT IN ('confirmed', 'rejected')
+        RETURNING id`,
+      [tx.tenantId ?? '', input.shopId, input.signalId, input.by, gmt7(), input.reason ? input.reason.slice(0, 255) : null],
+    )
+    if (!rows[0]) throw new PaymentRequestError(409, 'Tin không tồn tại hoặc đã được xử lý')
+    return rows[0]
+  })
+}
+
+// ───────────────────────────── Settings ─────────────────────────────
+// Stored in shop_settings (bank_notify_auto_post, bank_notify_auto_max_amount): see ./settings.ts
+
+export interface BankNotifySettings { auto_post: boolean; auto_max_amount: number }
+export const DEFAULT_SETTINGS: BankNotifySettings = { auto_post: true, auto_max_amount: 10_000_000 }

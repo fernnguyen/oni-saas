@@ -244,7 +244,7 @@ export async function getPaymentRequest(connector: IDataConnector, shopId: strin
 export async function listPaymentRequests(
   connector: IDataConnector,
   shopId: string,
-  filter: { orderId?: string; customerId?: string; limit?: number },
+  filter: { orderId?: string; customerId?: string; open?: boolean; limit?: number },
 ) {
   const c = requireTx(connector)
   return c.withTransaction(async (tx) => {
@@ -252,6 +252,7 @@ export async function listPaymentRequests(
     let where = 'tenant_id = $1 AND branch_id = $2'
     if (filter.orderId) { params.push(filter.orderId); where += ` AND order_id = $${params.length}` }
     if (filter.customerId) { params.push(filter.customerId); where += ` AND customer_id = $${params.length}` }
+    if (filter.open) { params.push(gmt7()); where += ` AND status IN ('pending', 'partially_paid') AND expires_at > $${params.length}::timestamp` }
     params.push(Math.min(200, Math.max(1, filter.limit ?? 50)))
     return tx.query(`SELECT * FROM payment_requests WHERE ${where} ORDER BY created_at DESC LIMIT $${params.length}`, params) as Promise<PaymentRequestRow[]>
   })
@@ -314,7 +315,8 @@ export interface Allocation { order_id: string; order_no: string; applied: numbe
 export type SettleResult =
   | { kind: 'no_request' }
   | { kind: 'closed'; request: PaymentRequestRow }
-  | { kind: 'duplicate'; request: PaymentRequestRow }
+  /** Already posted: a retry of this transfer, or (twinOf) the same money reported by another source */
+  | { kind: 'duplicate'; request: PaymentRequestRow; twinOf?: string }
   | {
       kind: 'posted'
       request: PaymentRequestRow
@@ -332,6 +334,124 @@ export type SettleResult =
  * transaction: the receipt claim, the order/debt allocation, the customer balances, the fund
  * and the cashbook either all commit or all roll back.
  */
+export interface ReceiptEffects {
+  orders: Array<{ id: string; paid: number; debt: number; status_before: string | null; status_after: string | null; pm_before: string | null; pm_after: string | null }>
+  customer: { id: string; debt: number; prepaid: number } | null
+  payments: string[]
+  cashbook: string[]
+  fund: { id: string; amount: number } | null
+}
+
+/**
+ * Undo one posted receipt (a mistaken confirmation): put back what the posting changed, recorded in
+ * its effects journal, in one transaction. Payment rows are removed (they mirror the order's paid
+ * amount); the cash book keeps the original receipt plus an offsetting entry, so the trail stays.
+ */
+export async function reversePaymentReceiptTx(
+  tx: TransactionClient,
+  input: { shopId: string; receiptId: string; by: string; note?: string },
+) {
+  const tenantId = tx.tenantId ?? ''
+  const { shopId } = input
+  const now = gmt7()
+  const [rc] = await tx.query(
+    `SELECT * FROM payment_request_receipts WHERE tenant_id = $1 AND branch_id = $2 AND id = $3 FOR UPDATE`,
+    [tenantId, shopId, input.receiptId],
+  )
+  if (!rc) throw new PaymentRequestError(404, 'Không tìm thấy lần ghi sổ này')
+  if (rc.reversed_at) throw new PaymentRequestError(409, 'Lần ghi sổ này đã được hoàn tác', 'already_reversed')
+  if (rc.twin_of) return { kind: 'twin' as const, receipt: rc }
+  if (!rc.effects) throw new PaymentRequestError(409, 'Khoản này được ghi sổ trước khi có tính năng hoàn tác. Hãy điều chỉnh thủ công trong sổ quỹ.', 'no_journal')
+  const [otherSource] = await tx.query(
+    `SELECT id, source FROM payment_request_receipts WHERE tenant_id = $1 AND twin_of = $2 AND reversed_at IS NULL LIMIT 1`,
+    [tenantId, rc.id],
+  )
+  if (otherSource) {
+    throw new PaymentRequestError(409, `${otherSource.source === 'sepay' ? 'SePay' : 'Nguồn khác'} cũng báo đã nhận khoản này, không thể hoàn tác`, 'confirmed_elsewhere')
+  }
+  const fx = JSON.parse(rc.effects) as ReceiptEffects
+  const [req] = await tx.query(`SELECT * FROM payment_requests WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, rc.request_id])
+
+  // Customer first: refuse if the prepaid top-up has already been spent
+  if (fx.customer) {
+    await tx.query(`SELECT id FROM customers WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, [fx.customer.id, tenantId])
+    const info = await customerDebt(tx, shopId, fx.customer.id)
+    if (info) {
+      const prepaid = Math.max(n(info.stats?.prepaid_balance), n(info.customer.prepaid_balance))
+      if (fx.customer.prepaid > prepaid + 0.001) {
+        throw new PaymentRequestError(409, `Khách đã dùng phần tiền dư ghi vào tài khoản trả trước (${fx.customer.prepaid.toLocaleString('vi-VN')}đ), không thể hoàn tác tự động`, 'prepaid_spent')
+      }
+      await setCustomerBalances(tx, shopId, fx.customer.id, info, {
+        debt: info.debt + fx.customer.debt,
+        ...(fx.customer.prepaid > 0 ? { prepaid: prepaid - fx.customer.prepaid } : {}),
+      })
+    }
+  }
+  for (const e of fx.orders) {
+    const [o] = await tx.query(`SELECT * FROM orders WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, [e.id, tenantId])
+    if (!o) continue
+    const status = e.status_before !== e.status_after && o.status === e.status_after ? e.status_before : o.status
+    const pm = e.pm_before !== e.pm_after && o.payment_method === e.pm_after ? e.pm_before : o.payment_method
+    await tx.query(
+      `UPDATE orders SET paid_amount = $1, debt_amount = $2, status = $3, payment_method = $4, updated_at = $5::timestamp WHERE id = $6 AND tenant_id = $7`,
+      [money(Math.max(0, n(o.paid_amount) - e.paid)), money(n(o.debt_amount) + e.debt), status, pm, now, o.id, tenantId],
+    )
+  }
+  if (fx.payments.length) {
+    await tx.query(`DELETE FROM payments WHERE tenant_id = $1 AND id = ANY($2::varchar[])`, [tenantId, fx.payments])
+  }
+  let balanceAfter = NaN
+  if (fx.fund) {
+    const [u] = await tx.query(
+      `UPDATE payment_funds SET current_balance = (COALESCE(NULLIF(current_balance, ''), '0')::numeric - $1::numeric)::text, updated_at = $2::timestamp
+        WHERE id = $3 AND tenant_id = $4 RETURNING current_balance`,
+      [money(fx.fund.amount), now, fx.fund.id, tenantId],
+    )
+    balanceAfter = n(u?.current_balance)
+  }
+  const amount = n(rc.amount)
+  const why = input.note ? `: ${input.note.slice(0, 120)}` : ''
+  await tx.query(
+    `INSERT INTO cashbook (id, tenant_id, branch_id, type, amount, method, category, reference_id, reference_name, employee_id, note, fund_id, balance_after_transaction, created_at, updated_at)
+     VALUES ($1, $2, $3, 'payment', $4, 'bank_transfer', 'adjustment', $5, $6, '', $7, $8, $9, $10::timestamp, $10::timestamp)`,
+    [`CB-REV-${String(rc.id).replace(/[^A-Za-z0-9]/g, '').slice(-24)}`, tenantId, shopId, money(amount), req?.order_id || req?.customer_id || '',
+      req?.customer_name || 'Khách lẻ', `Hoàn tác ghi sổ nhầm ${amount.toLocaleString('vi-VN')}đ (QR ${req?.code ?? ''})${why}`,
+      fx.fund?.id || '', Number.isFinite(balanceAfter) ? money(balanceAfter) : '', now],
+  )
+  let updated = req
+  if (req) {
+    const paidTotal = Math.max(0, n(req.paid_amount) - amount)
+    ;[updated] = await tx.query(
+      `UPDATE payment_requests SET paid_amount = $1::numeric, status = $2::varchar, paid_at = CASE WHEN $2::varchar = 'paid' THEN paid_at ELSE NULL END, updated_at = $3::timestamp
+        WHERE id = $4 AND tenant_id = $5 RETURNING *`,
+      [money(paidTotal), req.status === 'cancelled' ? 'cancelled' : paidTotal >= n(req.amount) ? 'paid' : paidTotal > 0 ? 'partially_paid' : 'pending', now, req.id, tenantId],
+    )
+  }
+  await tx.query(
+    `UPDATE payment_request_receipts SET reversed_at = $1::timestamp, reversed_by = $2, reversal_note = $3 WHERE tenant_id = $4 AND id = $5`,
+    [now, input.by, input.note ? input.note.slice(0, 255) : null, tenantId, rc.id],
+  )
+  return { kind: 'reversed' as const, receipt: rc, request: updated, amount }
+}
+
+const TWIN_SOURCES = new Set(['sepay', 'iphone'])
+const normRef = (r: string | null | undefined) => String(r || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+
+async function findTwinReceipt(tx: TransactionClient, requestId: string, transfer: IncomingTransfer, at: string) {
+  if (!TWIN_SOURCES.has(transfer.source)) return null
+  const rows = await tx.query(
+    `SELECT r.id, r.reference FROM payment_request_receipts r
+      WHERE r.tenant_id = $1 AND r.request_id = $2 AND r.source IN ('sepay', 'iphone') AND r.source <> $3
+        AND r.twin_of IS NULL AND r.reversed_at IS NULL AND r.amount = $4::numeric
+        AND r.created_at BETWEEN ($5::timestamp - interval '30 minutes') AND ($5::timestamp + interval '30 minutes')
+        AND NOT EXISTS (SELECT 1 FROM payment_request_receipts t WHERE t.tenant_id = r.tenant_id AND t.twin_of = r.id)
+      ORDER BY r.created_at`,
+    [tx.tenantId ?? '', requestId, transfer.source, money(transfer.amount), at],
+  )
+  const mine = normRef(transfer.reference)
+  return rows.find((r: any) => !mine || !normRef(r.reference) || normRef(r.reference) === mine) ?? null
+}
+
 export async function settlePaymentRequestTx(
   tx: TransactionClient,
   input: { shopId: string; code: string; transfer: IncomingTransfer; paidAt?: string },
@@ -348,6 +468,20 @@ export async function settlePaymentRequestTx(
   if (req.status === 'cancelled') return { kind: 'closed', request: req }
   if (!(transfer.amount > 0)) return { kind: 'closed', request: req }
 
+  // Cross-source dedupe: SePay and a paired iPhone can both report the same transfer. The second
+  // report (other source, same QR, same amount, within 30 minutes, bank references not
+  // contradicting) is recorded as a twin and posts nothing.
+  const twin = await findTwinReceipt(tx, req.id, transfer, paidAt)
+  if (twin) {
+    const rows = await tx.query(
+      `INSERT INTO payment_request_receipts (tenant_id, id, branch_id, request_id, amount, applied, excess, source, reference, gateway, twin_of, created_at)
+       VALUES ($1, $2, $3, $4, $5::numeric, 0, 0, $6, $7, $8, $9, $10::timestamp)
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [tenantId, transfer.receiptId, shopId, req.id, money(transfer.amount), transfer.source, transfer.reference, transfer.gateway, twin.id, paidAt],
+    )
+    return { kind: 'duplicate', request: req, twinOf: rows.length ? twin.id : undefined }
+  }
+
   const claimed = await tx.query(
     `INSERT INTO payment_request_receipts (tenant_id, id, branch_id, request_id, amount, applied, excess, source, reference, gateway, created_at)
      VALUES ($1, $2, $3, $4, $5::numeric, 0, 0, $6, $7, $8, $9::timestamp)
@@ -357,6 +491,8 @@ export async function settlePaymentRequestTx(
   if (claimed.length === 0) return { kind: 'duplicate', request: req }
 
   const allocations: Allocation[] = []
+  // What this posting changed, so a mistaken confirmation can be undone exactly (reversePaymentReceiptTx)
+  const effects: ReceiptEffects = { orders: [], customer: null, payments: [], cashbook: [], fund: null }
   let applied = 0
   let order: Record<string, any> | null = null
   let orderFullyPaid = false
@@ -385,21 +521,26 @@ export async function settlePaymentRequestTx(
       const pendingTransfer = owed - debtNow
       const toDebt = Math.max(0, applied - pendingTransfer)
       const newOrderDebt = debtNow - toDebt
+      const statusAfter = orderFullyPaid && ['pending', 'in_progress', 'checking_out', ''].includes(String(o.status || '')) ? 'completed' : o.status
       await tx.query(
         `UPDATE orders SET paid_amount = $1, debt_amount = $2, status = $3, updated_at = $4::timestamp WHERE id = $5 AND tenant_id = $6`,
-        [money(newPaid), money(newOrderDebt),
-          orderFullyPaid && ['pending', 'in_progress', 'checking_out', ''].includes(String(o.status || '')) ? 'completed' : o.status,
-          paidAt, o.id, tenantId],
+        [money(newPaid), money(newOrderDebt), statusAfter, paidAt, o.id, tenantId],
       )
+      effects.orders.push({ id: o.id, paid: applied, debt: toDebt, status_before: o.status ?? null, status_after: statusAfter ?? null, pm_before: o.payment_method ?? null, pm_after: o.payment_method ?? null })
       if (toDebt > 0 && customerId) {
         const info = await customerDebt(tx, shopId, customerId)
-        if (info) await setCustomerBalances(tx, shopId, customerId, info, { debt: Math.max(0, info.debt - toDebt) })
+        if (info) {
+          const cut = Math.min(info.debt, toDebt)
+          await setCustomerBalances(tx, shopId, customerId, info, { debt: info.debt - cut })
+          effects.customer = { id: customerId, debt: cut, prepaid: 0 }
+        }
       }
       await tx.query(
         `INSERT INTO payments (id, tenant_id, branch_id, order_id, order_no, method, amount, reference_no, note, paid_at, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, 'bank_transfer', $6, $7, $8, $9::text, $9::timestamp, $9::timestamp)`,
         [payIdBase, tenantId, shopId, o.id, o.order_no || req.order_no || '', money(applied), transfer.reference, `Chuyển khoản ${note}`, paidAt],
       )
+      effects.payments.push(payIdBase)
       allocations.push({ order_id: o.id, order_no: o.order_no || '', applied })
     }
   } else {
@@ -424,24 +565,26 @@ export async function settlePaymentRequestTx(
       const part = Math.min(left, debt)
       const newDebt = debt - part
       const pm = String(o.payment_method || '')
+      const statusAfter = newDebt === 0 && o.status === 'pending' ? 'completed' : o.status
+      const pmAfter = newDebt === 0 && (pm === 'debt' || pm.startsWith('debt-')) ? 'bank_transfer' : o.payment_method
       await tx.query(
         `UPDATE orders SET debt_amount = $1, paid_amount = $2, status = $3, payment_method = $4, updated_at = $5::timestamp
           WHERE id = $6 AND tenant_id = $7`,
-        [money(newDebt), money(n(o.paid_amount) + part),
-          newDebt === 0 && o.status === 'pending' ? 'completed' : o.status,
-          newDebt === 0 && (pm === 'debt' || pm.startsWith('debt-')) ? 'bank_transfer' : o.payment_method,
-          paidAt, o.id, tenantId],
+        [money(newDebt), money(n(o.paid_amount) + part), statusAfter, pmAfter, paidAt, o.id, tenantId],
       )
+      effects.orders.push({ id: o.id, paid: part, debt: part, status_before: o.status ?? null, status_after: statusAfter ?? null, pm_before: o.payment_method ?? null, pm_after: pmAfter ?? null })
       await tx.query(
         `INSERT INTO payments (id, tenant_id, branch_id, order_id, order_no, method, amount, reference_no, note, paid_at, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, 'bank_transfer', $6, $7, $8, $9::text, $9::timestamp, $9::timestamp)`,
         [`${payIdBase}-${++i}`, tenantId, shopId, o.id, o.order_no || '', money(part), transfer.reference, `Thu nợ ${note}`, paidAt],
       )
+      effects.payments.push(`${payIdBase}-${i}`)
       allocations.push({ order_id: o.id, order_no: o.order_no || '', applied: part })
       left -= part
     }
 
     await setCustomerBalances(tx, shopId, req.customer_id, info, { debt: remainingDebt })
+    effects.customer = { id: req.customer_id, debt: info.debt - remainingDebt, prepaid: 0 }
   }
 
   // Excess: customer prepaid balance, or flagged as unassigned for walk-in customers
@@ -454,6 +597,7 @@ export async function settlePaymentRequestTx(
         const prepaid = Math.max(n(info.stats?.prepaid_balance), n(info.customer.prepaid_balance))
         await setCustomerBalances(tx, shopId, customerId, info, { prepaid: prepaid + excess })
         excessTo = 'prepaid'
+        effects.customer = { id: customerId, debt: effects.customer?.id === customerId ? effects.customer.debt : 0, prepaid: excess }
       } else excessTo = 'unassigned'
     } else excessTo = 'unassigned'
   }
@@ -468,14 +612,17 @@ export async function settlePaymentRequestTx(
       [money(transfer.amount), paidAt, fund.id, tenantId],
     )
     balanceAfter = n(u?.current_balance)
+    effects.fund = { id: fund.id, amount: transfer.amount }
   }
-  const cashbookRow = async (suffix: string, amount: number, category: string, referenceId: string, referenceName: string, text: string, bal: number) =>
-    tx.query(
+  const cashbookRow = async (suffix: string, amount: number, category: string, referenceId: string, referenceName: string, text: string, bal: number) => {
+    effects.cashbook.push(`CB-${payIdBase.slice(4)}${suffix}`)
+    return tx.query(
       `INSERT INTO cashbook (id, tenant_id, branch_id, type, amount, method, category, reference_id, reference_name, employee_id, note, fund_id, balance_after_transaction, created_at, updated_at)
        VALUES ($1, $2, $3, 'receipt', $4, 'bank_transfer', $5, $6, $7, '', $8, $9, $10, $11::timestamp, $11::timestamp)`,
       [`CB-${payIdBase.slice(4)}${suffix}`, tenantId, shopId, money(amount), category, referenceId, referenceName, text,
         fund?.id || '', Number.isFinite(bal) ? money(bal) : '', paidAt],
     )
+  }
   const who = req.customer_name || order?.customer_name || 'Khách lẻ'
   if (applied > 0) {
     await cashbookRow('', applied, req.kind === 'order' ? 'sales' : 'debt_collection',
@@ -501,8 +648,8 @@ export async function settlePaymentRequestTx(
     [money(paidTotal), done ? 'paid' : 'partially_paid', paidAt, req.id, tenantId],
   )
   await tx.query(
-    `UPDATE payment_request_receipts SET applied = $1::numeric, excess = $2::numeric, excess_to = $3 WHERE tenant_id = $4 AND id = $5`,
-    [money(applied), money(excess), excessTo, tenantId, transfer.receiptId],
+    `UPDATE payment_request_receipts SET applied = $1::numeric, excess = $2::numeric, excess_to = $3, effects = $6 WHERE tenant_id = $4 AND id = $5`,
+    [money(applied), money(excess), excessTo, tenantId, transfer.receiptId, JSON.stringify(effects)],
   )
 
   return { kind: 'posted', request: updated, applied, excess, excessTo, allocations, order, orderFullyPaid, remainingDebt }

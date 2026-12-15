@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -5,9 +6,9 @@ import test, { after, before } from 'node:test'
 import type { Pool as PgPool } from 'pg'
 
 import { PostgresConnector } from '../../packages/adapters/src/postgresAdapter'
-import { createPaymentRequest } from '../../apps/web/lib/server/paymentRequests/service'
+import { createPaymentRequest, settlePaymentRequestTx } from '../../apps/web/lib/server/paymentRequests/service'
 import {
-  completePairing, createPairing, ingestNotification, listDevices, listSignals, MAX_DEVICES_PER_BRANCH, revokeDevice,
+  completePairing, confirmSignal, createPairing, ingestNotification, rejectSignal, reverseSignal, listDevices, listSignals, MAX_DEVICES_PER_BRANCH, revokeDevice,
   sha256, shopIdFromDeviceKey, validateIngestBody,
 } from '../../apps/web/lib/server/bankNotify/service'
 
@@ -44,7 +45,7 @@ before(async () => {
   pool = new Pool({ connectionString: uri, max: 5 })
   const { rows } = await pool.query('SELECT current_database() AS db')
   if (!String(rows[0].db).includes('test')) throw new Error(`Refusing to run on non-test database ${rows[0].db}`)
-  for (const t of ['bank_signals', 'bank_notify_devices', 'bank_notify_pairings', 'payment_request_receipts', 'payment_requests', 'payment_funds', 'orders']) {
+  for (const t of ['bank_signals', 'bank_notify_devices', 'bank_notify_pairings', 'payment_request_receipts', 'payment_requests', 'payments', 'cashbook', 'payment_funds', 'orders', 'customer_branch_stats', 'customers']) {
     await q(`DELETE FROM ${t} WHERE tenant_id = $1`, [TENANT])
   }
   await q(`INSERT INTO payment_funds (id, tenant_id, branch_id, name, type, current_balance, is_default, bank_name, account_number, account_name)
@@ -165,4 +166,273 @@ test('ingest body validation', () => {
   assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: '' }).ok, false)
   assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: 'x'.repeat(2001) }).ok, false)
   assert.equal(validateIngestBody({ event_id: 'abcdefgh-1', message: 'ok' }).ok, true)
+})
+
+
+// ───────────────────────────── P3: confirm / reject / cross-source dedupe ─────────────────────────────
+
+async function seedOrder(id: string, total: number, customer = 'C-DEFAULT-RETAIL') {
+  await q(`INSERT INTO orders (id, order_no, tenant_id, branch_id, status, total_amount, paid_amount, debt_amount, customer_id, customer_name, payment_method, created_at)
+           VALUES ($1, $1, $2, $3, 'pending', $4, '0', '0', $5, 'Khách', 'bank_transfer', '2026-12-15 10:00:00')`,
+    [id, TENANT, BRANCH, String(total), customer])
+}
+const fundBalance = async () => Number((await q(`SELECT current_balance FROM payment_funds WHERE id = 'PF-BND-BANK'`))[0].current_balance)
+const orderPaid = async (id: string) => Number((await q(`SELECT paid_amount FROM orders WHERE id = $1 AND tenant_id = $2`, [id, TENANT]))[0].paid_amount)
+const notice = (amount: string, code: string, ref = '') =>
+  `TPBank: 15/12/26;19:31 TK: xxxx1234 PS:+${amount}VND SD: 9,350,000VND ND: ${code} chuyen tien${ref ? ` Ma GD: ${ref}` : ''}`
+async function signalFor(deviceKey: string, text: string) {
+  const out = await send(deviceKey, text)
+  assert.equal(out.status, 'received')
+  return (out as any).signal_id as string
+}
+const confirmAs = (signalId: string, extra: { requestId?: string; canCollectDebt?: boolean } = {}) =>
+  confirmSignal(connector, { shopId: BRANCH, signalId, by: 'cashier-1', canCollectDebt: extra.canCollectDebt ?? true, requestId: extra.requestId })
+const sepay = (code: string, amount: number, receiptId: string, reference = '') =>
+  connector.withTransaction((tx) => settlePaymentRequestTx(tx, {
+    shopId: BRANCH, code, transfer: { receiptId, amount, reference, gateway: 'TPBank', source: 'sepay' },
+  }))
+
+test('confirming a suggestion posts it once; the second confirm is refused', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-P3-1', 120000)
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-1', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const sid = await signalFor(d.deviceKey, notice('120,000', request.code))
+  const before = await fundBalance()
+
+  const out = await confirmAs(sid)
+  assert.equal(out.status, 'posted')
+  assert.equal(await orderPaid('ORD-P3-1'), 120000)
+  assert.equal(await fundBalance(), before + 120000)
+  const [sig] = await q(`SELECT match_status, receipt_id, resolved_by FROM bank_signals WHERE id = $1`, [sid])
+  assert.deepEqual([sig.match_status, sig.receipt_id, sig.resolved_by], ['confirmed', `IPH-${sid}`, 'cashier-1'])
+  await assert.rejects(confirmAs(sid), /đã được xử lý/)
+  assert.equal(await fundBalance(), before + 120000)
+})
+
+test('iPhone confirmed first, then SePay reports the same transfer: posted once', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-P3-2', 80000)
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-2', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const before = await fundBalance()
+  assert.equal((await confirmAs(await signalFor(d.deviceKey, notice('80,000', request.code)))).status, 'posted')
+  const r = await sepay(request.code, 80000, 'SEPAY-P3-2')
+  assert.equal(r.kind, 'duplicate')
+  assert.ok(r.kind === 'duplicate' && r.twinOf)
+  assert.equal((await sepay(request.code, 80000, 'SEPAY-P3-2')).kind, 'duplicate', 'SePay retry stays a no-op')
+  assert.equal(await fundBalance(), before + 80000)
+  assert.equal(await orderPaid('ORD-P3-2'), 80000)
+})
+
+test('SePay first, then the iPhone report is confirmed: posted once', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-P3-3', 50000)
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-3', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const before = await fundBalance()
+  assert.equal((await sepay(request.code, 50000, 'SEPAY-P3-3')).kind, 'posted')
+  const out = await confirmAs(await signalFor(d.deviceKey, notice('50,000', request.code)))
+  assert.equal(out.status, 'already_posted')
+  assert.match((out as any).reason, /SePay/)
+  assert.equal(await fundBalance(), before + 50000)
+})
+
+test('two phones reporting the same transfer: the second confirm posts nothing', { skip }, async () => {
+  await freshSlate()
+  const a = await pairDevice('A')
+  const b = await pairDevice('B')
+  await seedOrder('ORD-P3-4', 70000)
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-4', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const text = notice('70,000', request.code)
+  const s1 = await signalFor(a.deviceKey, text)
+  const s2 = await signalFor(b.deviceKey, text)
+  const before = await fundBalance()
+  assert.equal((await confirmAs(s1)).status, 'posted')
+  assert.equal((await confirmAs(s2)).status, 'already_posted')
+  assert.equal(await fundBalance(), before + 70000)
+})
+
+test('different bank references are two transfers, even with the same amount', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-P3-5', 60000)
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-5', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  assert.equal((await sepay(request.code, 30000, 'SEPAY-P3-5', 'FT26349000000001')).kind, 'posted')
+  const sid = await signalFor(d.deviceKey, `TPBank: TK: xxxx1234 PS:+30,000VND SD: 1,000,000VND ND: ${request.code} FT26349000000002`)
+  const [sig] = await q(`SELECT bank_ref FROM bank_signals WHERE id = $1`, [sid])
+  assert.equal(sig.bank_ref, 'FT26349000000002')
+  assert.equal((await confirmAs(sid)).status, 'posted')
+  assert.equal(await orderPaid('ORD-P3-5'), 60000)
+})
+
+test('an unmatched report is assigned by hand; reject closes a report without posting', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-P3-6', 45000)
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-6', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const sid = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+45,000VND SD: 2,000,000VND ND: chuyen khoan tien hang')
+  await assert.rejects(confirmAs(sid), /Chọn yêu cầu thanh toán/)
+  assert.equal((await confirmAs(sid, { requestId: request.id })).status, 'posted')
+  assert.equal(await orderPaid('ORD-P3-6'), 45000)
+
+  const other = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+11,000VND SD: 2,011,000VND ND: tien ca phe')
+  const before = await fundBalance()
+  await rejectSignal(connector, { shopId: BRANCH, signalId: other, by: 'owner-1', reason: 'Không phải tiền hàng' })
+  await assert.rejects(confirmAs(other), /đã được xử lý/)
+  await assert.rejects(rejectSignal(connector, { shopId: BRANCH, signalId: other, by: 'owner-1' }), /đã được xử lý/)
+  assert.equal(await fundBalance(), before)
+})
+
+test('a debt QR needs debt rights to confirm; a cancelled QR posts nothing', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await q(`DELETE FROM customers WHERE tenant_id = $1 AND id = 'C-P3'`, [TENANT])
+  await q(`DELETE FROM customer_branch_stats WHERE tenant_id = $1 AND customer_id = 'C-P3'`, [TENANT])
+  await q(`INSERT INTO customers (id, tenant_id, branch_id, name, debt_amount, prepaid_balance) VALUES ('C-P3', $1, $2, 'Khách P3', '90000', '0')`, [TENANT, BRANCH])
+  await q(`INSERT INTO customer_branch_stats (id, tenant_id, customer_id, branch_id, debt_amount, prepaid_balance) VALUES ('CBS-C-P3', $1, 'C-P3', $2, '90000', '0')`, [TENANT, BRANCH])
+  await q(`INSERT INTO orders (id, order_no, tenant_id, branch_id, status, total_amount, paid_amount, debt_amount, customer_id, customer_name, payment_method, created_at)
+           VALUES ('ORD-P3-D', 'ORD-P3-D', $1, $2, 'completed', '90000', '0', '90000', 'C-P3', 'Khách P3', 'debt', '2026-12-01 10:00:00')`, [TENANT, BRANCH])
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'debt', customerId: 'C-P3', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const sid = await signalFor(d.deviceKey, notice('90,000', request.code))
+  await assert.rejects(confirmAs(sid, { canCollectDebt: false }), /quyền thu nợ/)
+  assert.equal((await confirmAs(sid)).status, 'posted')
+  assert.equal(Number((await q(`SELECT debt_amount FROM customers WHERE id = 'C-P3' AND tenant_id = $1`, [TENANT]))[0].debt_amount), 0)
+
+  await seedOrder('ORD-P3-7', 20000)
+  const r2 = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-7', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const s2 = await signalFor(d.deviceKey, notice('20,000', r2.request.code))
+  await q(`UPDATE payment_requests SET status = 'cancelled' WHERE id = $1`, [r2.request.id])
+  await assert.rejects(confirmAs(s2), /đã huỷ/)
+  assert.equal(await orderPaid('ORD-P3-7'), 0)
+})
+
+test('the balance is never stored: masked text, no balance column, hashes not derivable from the original', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  const text = 'TPBank: 15/12/26;19:31 TK: xxxx1234 PS:+25,000VND SD: 7,654,321VND ND: tien hang'
+  const plain = createHash('sha256').update(text).digest('hex') // what the Shortcut sends as event_id
+  const out = await send(d.deviceKey, text, plain)
+  assert.equal(out.status, 'received')
+  const [row] = await q(`SELECT * FROM bank_signals WHERE id = $1`, [(out as any).signal_id])
+  const dump = JSON.stringify(row)
+  assert.doesNotMatch(dump, /7,?654,?321/)
+  assert.match(row.message, /SD: \*\*\*VND/)
+  assert.ok(!('balance_after' in row))
+  assert.notEqual(row.payload_hash, plain)
+  assert.notEqual(row.event_hash, createHash('sha256').update(plain).digest('hex'))
+})
+
+
+// ───────────────────────────── auto-post and undo ─────────────────────────────
+
+const AUTO = { auto_post: true, auto_max_amount: 100000 }
+const sendAuto = (deviceKey: string, message: string) =>
+  ingestNotification(connector, { shopId: BRANCH, deviceKey, body: { event_id: `evt-${++seq}-auto`, app: 'TPBank', message }, settings: AUTO })
+const orderRow = async (id: string) => (await q(`SELECT status, paid_amount, debt_amount, payment_method FROM orders WHERE id = $1 AND tenant_id = $2`, [id, TENANT]))[0]
+
+test('auto mode posts a matched notice at once; over the limit or without a code it waits', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-AU-1', 60000)
+  const r1 = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-AU-1', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const before = await fundBalance()
+  const out = await sendAuto(d.deviceKey, notice('60,000', r1.request.code))
+  assert.equal(out.status, 'received')
+  assert.equal((out as any).match_status, 'confirmed')
+  assert.ok((out as any).posted)
+  assert.equal(await orderPaid('ORD-AU-1'), 60000)
+  assert.equal(await fundBalance(), before + 60000)
+  const [sig] = await q(`SELECT match_status, resolved_by FROM bank_signals WHERE id = $1`, [(out as any).signal_id])
+  assert.deepEqual([sig.match_status, sig.resolved_by], ['confirmed', 'auto'])
+
+  await seedOrder('ORD-AU-2', 150000)
+  const r2 = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-AU-2', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const big = await sendAuto(d.deviceKey, notice('150,000', r2.request.code))
+  assert.equal((big as any).match_status, 'suggested')
+  assert.match((big as any).match_reason, /ngưỡng/)
+  assert.equal(await orderPaid('ORD-AU-2'), 0)
+
+  const plain = await sendAuto(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+5,000VND SD: 1,000VND ND: khong co ma')
+  assert.equal((plain as any).match_status, 'unmatched')
+})
+
+test('undo an order posting: order, fund, payments, request back; balancing cash-book entry; re-assign works', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-RV-1', 40000)
+  await seedOrder('ORD-RV-2', 40000)
+  const wrong = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-RV-1', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const right = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-RV-2', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const fund0 = await fundBalance()
+  const sid = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+40,000VND SD: 1,000,000VND ND: chuyen khoan')
+  assert.equal((await confirmAs(sid, { requestId: wrong.request.id })).status, 'posted')
+  assert.equal((await orderRow('ORD-RV-1')).status, 'completed')
+  const cbBefore = await q(`SELECT id, type, amount FROM cashbook WHERE tenant_id = $1 AND reference_id = 'ORD-RV-1'`, [TENANT])
+
+  const back = await reverseSignal(connector, { shopId: BRANCH, signalId: sid, by: 'owner-1', note: 'nhầm đơn' })
+  assert.equal(back.amount, 40000)
+  const o = await orderRow('ORD-RV-1')
+  assert.deepEqual([o.status, Number(o.paid_amount)], ['pending', 0])
+  assert.equal(await fundBalance(), fund0)
+  assert.equal((await q(`SELECT count(*)::int n FROM payments WHERE tenant_id = $1 AND order_id = 'ORD-RV-1'`, [TENANT]))[0].n, 0)
+  const cbAfter = await q(`SELECT id, type, amount FROM cashbook WHERE tenant_id = $1 AND reference_id = 'ORD-RV-1' ORDER BY type`, [TENANT])
+  assert.equal(cbAfter.length, cbBefore.length + 1, 'original receipt kept, one balancing entry added')
+  assert.ok(cbAfter.some((r: any) => r.type === 'payment' && Number(r.amount) === 40000))
+  const [req] = await q(`SELECT status, paid_amount FROM payment_requests WHERE id = $1`, [wrong.request.id])
+  assert.deepEqual([req.status, Number(req.paid_amount)], ['pending', 0])
+  const [sig] = await q(`SELECT match_status, payment_request_id FROM bank_signals WHERE id = $1`, [sid])
+  assert.deepEqual([sig.match_status, sig.payment_request_id], ['unmatched', null])
+  await assert.rejects(reverseSignal(connector, { shopId: BRANCH, signalId: sid, by: 'owner-1' }), /chưa được ghi sổ/)
+
+  // Same notice, now to the right QR: a fresh receipt
+  assert.equal((await confirmAs(sid, { requestId: right.request.id })).status, 'posted')
+  assert.equal(await orderPaid('ORD-RV-2'), 40000)
+  assert.equal(await fundBalance(), fund0 + 40000)
+  const [sig2] = await q(`SELECT receipt_id FROM bank_signals WHERE id = $1`, [sid])
+  assert.equal(sig2.receipt_id, `IPH-${sid}-2`)
+})
+
+test('undo a debt collection: customer debt, order debts and payment method come back', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await q(`DELETE FROM customers WHERE tenant_id = $1 AND id = 'C-RV'`, [TENANT])
+  await q(`DELETE FROM customer_branch_stats WHERE tenant_id = $1 AND customer_id = 'C-RV'`, [TENANT])
+  await q(`INSERT INTO customers (id, tenant_id, branch_id, name, debt_amount, prepaid_balance) VALUES ('C-RV', $1, $2, 'Khách RV', '70000', '0')`, [TENANT, BRANCH])
+  await q(`INSERT INTO customer_branch_stats (id, tenant_id, customer_id, branch_id, debt_amount, prepaid_balance) VALUES ('CBS-C-RV', $1, 'C-RV', $2, '70000', '0')`, [TENANT, BRANCH])
+  await q(`INSERT INTO orders (id, order_no, tenant_id, branch_id, status, total_amount, paid_amount, debt_amount, customer_id, customer_name, payment_method, created_at)
+           VALUES ('ORD-RV-D', 'ORD-RV-D', $1, $2, 'pending', '70000', '0', '70000', 'C-RV', 'Khách RV', 'debt', '2026-12-01 10:00:00')`, [TENANT, BRANCH])
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'debt', customerId: 'C-RV', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const sid = await signalFor(d.deviceKey, notice('80,000', request.code)) // 10,000 extra → prepaid
+  assert.equal((await confirmAs(sid)).status, 'posted')
+  const cust = async () => (await q(`SELECT debt_amount, prepaid_balance FROM customers WHERE id = 'C-RV' AND tenant_id = $1`, [TENANT]))[0]
+  assert.deepEqual([Number((await cust()).debt_amount), Number((await cust()).prepaid_balance)], [0, 10000])
+
+  await reverseSignal(connector, { shopId: BRANCH, signalId: sid, by: 'owner-1' })
+  assert.deepEqual([Number((await cust()).debt_amount), Number((await cust()).prepaid_balance)], [70000, 0])
+  const o = await orderRow('ORD-RV-D')
+  assert.deepEqual([o.status, Number(o.debt_amount), Number(o.paid_amount), o.payment_method], ['pending', 70000, 0, 'debt'])
+})
+
+test('undo is refused when SePay also reported the money, or the prepaid top-up was spent', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  await seedOrder('ORD-RV-3', 30000)
+  const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-RV-3', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const sid = await signalFor(d.deviceKey, notice('30,000', request.code))
+  assert.equal((await confirmAs(sid)).status, 'posted')
+  assert.equal((await sepay(request.code, 30000, 'SEPAY-RV-3')).kind, 'duplicate')
+  await assert.rejects(reverseSignal(connector, { shopId: BRANCH, signalId: sid, by: 'owner-1' }), /SePay/)
+
+  await q(`DELETE FROM customers WHERE tenant_id = $1 AND id = 'C-RV2'`, [TENANT])
+  await q(`DELETE FROM customer_branch_stats WHERE tenant_id = $1 AND customer_id = 'C-RV2'`, [TENANT])
+  await q(`INSERT INTO customers (id, tenant_id, branch_id, name, debt_amount, prepaid_balance) VALUES ('C-RV2', $1, $2, 'Khách RV2', '0', '0')`, [TENANT, BRANCH])
+  await seedOrder('ORD-RV-4', 20000, 'C-RV2')
+  const r4 = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-RV-4', fundId: 'PF-BND-BANK', createdBy: 'u' })
+  const s4 = await signalFor(d.deviceKey, notice('50,000', r4.request.code)) // 30,000 to prepaid
+  assert.equal((await confirmAs(s4)).status, 'posted')
+  await q(`UPDATE customers SET prepaid_balance = '5000' WHERE id = 'C-RV2' AND tenant_id = $1`, [TENANT])
+  await q(`UPDATE customer_branch_stats SET prepaid_balance = '5000' WHERE customer_id = 'C-RV2' AND tenant_id = $1`, [TENANT])
+  await assert.rejects(reverseSignal(connector, { shopId: BRANCH, signalId: s4, by: 'owner-1' }), /trả trước/)
+  assert.equal(await orderPaid('ORD-RV-4'), 20000, 'nothing changed on refusal')
 })

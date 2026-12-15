@@ -1,11 +1,11 @@
-# Nguồn báo tiền từ Phím tắt iPhone (iPhone Shortcut) — Thiết kế
+# Nhận thông báo chuyển khoản từ Phím tắt iPhone (iPhone Shortcut) — Thiết kế
 
 > Trạng thái: **bản thiết kế, chưa triển khai**. Phụ thuộc PR #16 (webhook SePay: chống trùng + ghi sổ nguyên tử).
 > Tham khảo: dự án mã nguồn mở `ptn1411/pay-personal` (mô hình khóa riêng từng máy + hộp tin chờ đối chiếu).
 
 ## 1. Mục tiêu và phạm vi
 
-Chủ shop không dùng SePay vẫn có thể tự động **gạch nợ đơn hàng** và **thu nợ khách** từ thông báo biến động số dư
+Chủ shop không dùng SePay vẫn có thể tự động **gạch nợ đơn hàng** và **thu nợ khách** từ thông báo chuyển khoản ngân hàng
 trên iPhone của mình. iOS (bản mới) có tự động hóa **"Khi tôi nhận được thông báo từ [ứng dụng]"**. Phím tắt
 gửi nội dung thông báo của app ngân hàng (TPBank Mobile, VCB Digibank, MB Bank…) lên Oni.
 
@@ -85,7 +85,7 @@ gợi ý** vì mã này đoán được.
 
 ```
 [App ngân hàng] --thông báo--> [iOS Automation "Khi nhận thông báo từ TPBank"]
-      --> Phím tắt "Oni Báo Tiền": đọc khóa máy, tạo event_id, POST
+      --> Phím tắt "ONI – Gửi thông báo chuyển khoản": đọc khóa máy, tạo event_id, POST
       --> POST /api/ingest/bank-notify (header X-Oni-Device-Key)
             1. xác thực khóa máy (hash) + rate-limit
             2. chống trùng (device_id, event_id)
@@ -99,24 +99,24 @@ gợi ý** vì mã này đoán được.
       --> postBankTransferTx() (dùng chung với SePay) -> payment + order + quỹ + sổ quỹ + công nợ khách
 ```
 
-## 5. Ghép đôi thiết bị (QR một lần)
+## 5. Kết nối thiết bị (QR một lần)
 
 ### 5.1 Vì sao không nhúng khóa vào QR
-QR bị chụp màn hình, chia sẻ, lưu trong ảnh. pay-personal cũng không nhúng khóa vào QR. Oni dùng **mã ghép đôi
+QR bị chụp màn hình, chia sẻ, lưu trong ảnh. pay-personal cũng không nhúng khóa vào QR. Oni dùng **mã kết nối
 một lần**:
 
-1. **Chỉ chủ shop** (vai trò `owner` trong `user_tenants`) vào **Quản lý chi nhánh → Thiết bị báo tiền**
-   (`/settings/bank-notify`) và bấm *Ghép iPhone*. Chọn **quỹ ngân hàng** (`payment_funds` loại `bank`, phải có `account_number`) và đặt tên máy.
+1. **Chỉ chủ shop** (vai trò `owner` trong `user_tenants`) vào **Quản lý chi nhánh → Thông báo chuyển khoản**
+   (`/settings/bank-notify`) và bấm *Kết nối iPhone*. Chọn **quỹ ngân hàng** (`payment_funds` loại `bank`, phải có `account_number`) và đặt tên máy.
 2. Server tạo `pairing_code` 192-bit, **sống 10 phút, dùng 1 lần**, gắn với `(tenant, branch, fund, tên máy, người tạo)`.
    Lưu dạng hash.
 3. Màn hình hiện QR chứa `https://<app>/api/public/bank-notify/pair?s=<shopId>&c=<pairing_code>`. QR được vẽ
    **trên server Oni** (thư viện `qrcode`), không qua dịch vụ QR bên ngoài. Phím tắt mẫu chia sẻ qua iCloud và
    **không chứa bí mật nào** (xem `docs/IPHONE-SHORTCUT-TEMPLATE.md`).
-4. Phím tắt "ONI – Ghép thiết bị" *Quét mã QR*, rồi `POST` đúng URL đó (GET trả 405 để mở nhầm bằng Camera
-   không ghép được). Server trả `device_key` dạng `oni_dev.<shopId>.<32 byte base64url>` **đúng một lần**, đánh dấu
+4. Phím tắt "ONI – Kết nối iPhone" *Quét mã QR*, rồi `POST` đúng URL đó (GET trả 405 để mở nhầm bằng Camera
+   không kết nối được). Server trả `device_key` dạng `oni_dev.<shopId>.<32 byte base64url>` **đúng một lần**, đánh dấu
    mã đã dùng và chỉ lưu `sha256(device_key)`. `shopId` nằm trong khoá để endpoint công khai tìm được CSDL của shop.
 5. Phím tắt lưu khóa vào tệp `Shortcuts/Oni/device-key.txt`. Automation đọc khóa từ tệp này.
-6. Oni phát sự kiện `BANK_DEVICE_PAIRED` (Telegram/push, bật trong Cài đặt thông báo) mỗi khi có máy mới ghép đôi.
+6. Oni phát sự kiện `BANK_DEVICE_PAIRED` (Telegram/push, bật trong Cài đặt thông báo) mỗi khi có máy mới kết nối.
 
 > Hạn chế đã biết: tệp trong iCloud Drive/Shortcuts đồng bộ sang các thiết bị cùng Apple ID. Hướng dẫn chủ shop
 > tắt đồng bộ iCloud Drive cho Phím tắt nếu dùng chung Apple ID. Rủi ro còn lại được chặn bởi §2 và §7.3:
@@ -124,7 +124,7 @@ một lần**:
 
 ### 5.2 Vòng đời thiết bị
 - Mỗi chi nhánh tối đa 5 máy đang hoạt động.
-- Thu hồi: chỉ cần 1 click, có hiệu lực ngay, giữ nguyên lịch sử. Đổi khóa = thu hồi rồi ghép đôi lại.
+- Thu hồi: chỉ cần 1 click, có hiệu lực ngay, giữ nguyên lịch sử. Đổi khóa = thu hồi rồi kết nối lại.
 - *(Chưa làm — P4)* Tự **tạm khóa** máy khi: hơn 20 tin không parse được trong 1 giờ, hoặc có tin báo tài khoản khác tài khoản đã
   gắn, hoặc vượt rate-limit liên tục. Owner phải bật lại.
 - Đổi `account_number` của quỹ, hoặc xoá quỹ, sẽ vô hiệu hoá mọi máy gắn với quỹ đó.
@@ -159,7 +159,7 @@ Phản hồi:
 |---|---|
 | 202 `received` | Đã nhận. **Không** có nghĩa là đã thanh toán |
 | 202 `duplicate` | Trùng `event_id` và cùng nội dung |
-| 202 `ignored` | Tin ghi nợ / tiền ra, tin OTP, hoặc tin không phải biến động số dư. Không lưu nội dung |
+| 202 `ignored` | Tin ghi nợ / tiền ra, tin OTP, hoặc tin không phải thông báo chuyển khoản. Không lưu nội dung |
 | 401 | Khóa sai, máy đã thu hồi hoặc đang tạm khóa (thông báo lỗi giống nhau, không cho biết lý do) |
 | 409 | Cùng `event_id` nhưng khác nội dung, đánh dấu để rà soát |
 | 413 / 415 / 400 | Quá lớn / không phải JSON / sai cấu trúc |
@@ -218,13 +218,13 @@ bank_signals (
   id, tenant_id, branch_id, source ('iphone'|'sepay'), device_id,
   event_hash char(64), payload_hash char(64),
   UNIQUE (device_id, event_hash),
-  bank, account_tail, direction, amount numeric, balance_after numeric,
+  bank, account_tail, direction, amount numeric,
   content, bank_ref, occurred_at, received_at,
   parse_status ('ok'|'failed'),
   match_status ('unmatched'|'suggested'|'auto_applied'|'confirmed'|'rejected'|'possible_duplicate'),
   payment_request_id, match_kind ('order'|'debt'|null), match_target_id, match_reason,
   payment_id, decided_by, decided_at,
-  message_redacted text        -- giữ 90 ngày rồi xoá nội dung, giữ số liệu
+  message text                 -- đã che số dư (redactBalance); giữ 90 ngày rồi xoá nội dung, giữ số liệu
 )
 ```
 
@@ -239,16 +239,24 @@ Thứ tự khớp:
 3. Không có mã: gợi ý theo **số tiền khớp đúng** với các yêu cầu `pending` tạo trong 30 phút gần nhất. Chỉ
    gợi ý, **không bao giờ** tự áp dụng.
 
-Tự áp dụng (`auto_applied`) **chỉ khi tất cả** điều kiện sau đúng, các trường hợp còn lại là `suggested`:
-- Chủ shop đã bật *"Tự gạch nợ từ iPhone"* (mặc định **TẮT**).
-- Khớp theo mã yêu cầu thanh toán (1) và **số tiền = đúng `amount`** của yêu cầu.
-- `account_tail` khớp quỹ của yêu cầu và quỹ đã gắn với máy. Máy đã hoạt động ít nhất 24 giờ và không bị tạm khóa.
-- Số tiền ≤ ngưỡng chủ shop đặt (mặc định 2.000.000đ). Tổng tự áp dụng trong ngày của máy ≤ ngưỡng ngày
-  (mặc định 20.000.000đ).
-- Yêu cầu chưa được trả bởi nguồn khác (SePay, tiền mặt) và không có tín hiệu nào khác cho cùng mã trong 10 phút.
+**Đã chốt (P3b, 2026-12-15):** chủ shop chọn một trong hai chế độ ở *Cài đặt › Thông báo chuyển khoản*,
+lưu trong `shop_settings.bank_notify_auto_post` / `bank_notify_auto_max_amount` (Supabase, không thêm bảng):
 
-Thiếu hoặc thừa tiền luôn ở mức `suggested`, thu ngân chọn: *ghi nhận một phần*, *dư vào trả trước*, hoặc *từ chối*.
-Thu nợ (`kind=debt`) cũng theo chính sách này, ngưỡng riêng (mặc định thấp hơn).
+- **Tự ghi sổ** (mặc định BẬT, ngưỡng 10.000.000đ/giao dịch). Tin được ghi sổ ngay (`resolved_by='auto'`) khi
+  *tất cả* đúng: khớp đúng **một** mã `ONI…`, QR còn hạn và đang mở, tin có đuôi tài khoản (đã khớp quỹ gắn với máy
+  ở bước nhận), không bị đánh `possible_duplicate`, số tiền ≤ ngưỡng. Thiếu/thừa vẫn được ghi (thiếu → còn nợ,
+  thừa → trả trước) như khi thu ngân bấm Xác nhận. Còn lại → `suggested`, chờ xác nhận.
+- **Duyệt tay**: mọi tin chờ người bấm *Xác nhận* (hộp tin hoặc màn QR của POS), luôn có modal xác nhận.
+
+Lý do mặc định bật: iPhone là của chủ shop và đã kết nối bằng QR một lần; rủi ro còn lại (§10) được giới hạn bởi
+ngưỡng, điều kiện khớp mã và **Hoàn tác**.
+
+**Hoàn tác** (`reversePaymentReceiptTx`): mỗi lần ghi sổ lưu nhật ký tác động vào cột JSON
+`payment_request_receipts.effects` (bảng có sẵn). Hoàn tác trừ lại `paid_amount`/trả lại `debt_amount` của đơn
+(khôi phục trạng thái và phương thức thanh toán nếu chưa ai sửa), trả lại công nợ / trừ trả trước của khách, xoá
+dòng `payments` đã tạo, trừ quỹ và lập **phiếu chi cân bằng** `CB-REV-…` (phiếu thu cũ giữ nguyên để đối chiếu).
+Tin quay về `unmatched` để gán lại. Từ chối khi: SePay cũng đã ghi khoản này, tiền trả trước đã được dùng, hoặc
+khoản ghi sổ trước khi có nhật ký. Bàn/phòng đã trả không tự mở lại.
 
 ### 7.4 Chống trùng giữa các nguồn
 - Trong cùng máy: `UNIQUE(device_id, event_hash)`.
@@ -276,19 +284,19 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
   *Không phải đơn này*. Kênh realtime dùng cơ chế sẵn có (`REALTIME_SYNC.md`).
 - **Chi tiết đơn / Công nợ khách**: nút *Tạo QR thanh toán* / *Tạo QR thu nợ*, danh sách yêu cầu đã gửi kèm
   trạng thái, huỷ yêu cầu.
-- **Hộp tin báo tiền** (`/bank-signals`): lọc theo trạng thái, xác nhận, gán thủ công vào đơn/khách, từ chối,
+- **Hộp thông báo chuyển khoản** (`/bank-signals`): lọc theo trạng thái, xác nhận, gán thủ công vào đơn/khách, từ chối,
   hoàn tác. Xem tin `failed` để gửi mẫu cho đội Oni.
-- **Cài đặt → Thiết bị báo tiền**: danh sách máy (tên, quỹ, 4 số cuối TK, lần cuối gửi, trạng thái), ghép đôi
+- **Cài đặt → Thông báo chuyển khoản**: danh sách máy (tên, quỹ, 4 số cuối TK, lần cuối gửi, trạng thái), kết nối
   bằng QR, thu hồi, ngưỡng tự gạch nợ.
 - **Báo cáo đối soát cuối ngày**: tổng tiền vào theo nguồn và theo trạng thái, kèm danh sách tin chưa xử lý.
   Gửi Telegram/Push cho owner (`TELEGRAM_NOTIFICATIONS.md`).
 
 ## 9. Cảnh báo bất thường (gửi owner)
-- Máy mới ghép đôi, máy bị tạm khóa, có tin báo tài khoản lạ.
+- Máy mới kết nối, máy bị tạm khóa, có tin báo tài khoản lạ.
 - Một máy tự gạch nợ vượt 50% ngưỡng ngày.
 - Tin tự gạch nợ mà **không** có tín hiệu SePay tương ứng (nếu shop có cả hai nguồn).
-- Số dư sau giao dịch (`balance_after`) trong các tin liên tiếp không khớp nhau. Đây là dấu hiệu tin bị bịa
-  hoặc bị bỏ sót.
+- ~~Số dư sau giao dịch trong các tin liên tiếp không khớp nhau~~: bỏ. Chủ shop coi số dư là riêng tư, nên ONI
+  che số dư trong tin trước khi lưu (`redactBalance`) và không lưu số dư (quyết định 2026-12-15).
 
 ## 10. Giới hạn cần nói rõ với chủ shop
 - iPhone phải bật, có mạng, và app ngân hàng phải hiện **nội dung** trong thông báo. Một số ngân hàng ẩn nội dung
@@ -302,9 +310,9 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
 |---|---|---|
 | P0 | PR #16 webhook SePay | ✅ đã mở PR |
 | P1 ✅ | `payment_requests` + QR theo mã `ONI…` ở CheckoutModal và công nợ khách, trang `/pay/{token}` gửi khách. SePay khớp theo mã mới | Luồng tạo đơn → gửi QR chạy được với SePay |
-| P2 ✅ | Ghép đôi iPhone, `POST /api/ingest/bank-notify`, parser lấy từ pay-personal (MIT, `bankNotify/vendor/payPersonal`, kiểm bằng 176 tin mẫu của họ), `bank_signals`, hộp tin | Chủ shop thấy tiền về trong Oni |
-| P3 | Khớp theo mã, gợi ý realtime ở POS, nút Xác nhận, `postBankTransferTx` + công nợ khách + phân bổ thu nợ, hoàn tác | Thu ngân gạch nợ 1 chạm |
-| P4 | Tự áp dụng có điều kiện (§7.3), cảnh báo bất thường, báo cáo đối soát | Đơn nhỏ tự cập nhật |
+| P2 ✅ | Kết nối iPhone, `POST /api/ingest/bank-notify`, parser lấy từ pay-personal (MIT, `bankNotify/vendor/payPersonal`, kiểm bằng 176 tin mẫu của họ), `bank_signals`, hộp tin | Chủ shop thấy tiền về trong Oni |
+| P3 ✅ | Gợi ý trên màn QR của POS + nút Xác nhận; hộp tin: Xác nhận / Gán QR / Bỏ qua; ghi sổ qua `settlePaymentRequestTx` (chung với SePay); SePay và iPhone cùng báo một khoản chỉ ghi một lần (`twin_of`). Tự ghi sổ (bật/tắt, ngưỡng) và Hoàn tác (§7.3) | Tiền về đúng mã là xong, nhầm thì hoàn tác |
+| P4 | Cảnh báo bất thường, tự khoá máy gửi tin lạ, giới hạn thử khoá sai theo IP, báo cáo đối soát | Giảm rủi ro khi máy bị lạm dụng |
 | P5 | SePay ghi vào `bank_signals`, chống trùng chéo nguồn | Một hộp tin cho mọi nguồn |
 
 ## 12. Kiểm thử
@@ -316,7 +324,7 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
 ## 13. Quyết định đã chốt (2026-12-15)
 1. **Ngưỡng tự gạch nợ mặc định: 10.000.000đ / giao dịch** (chủ shop chỉnh được). Mọi sự kiện tiền về / gạch nợ
    phát ra một **link broadcast** (webhook đi) để sau này gắn Telegram hoặc bot.
-2. **Chỉ chủ shop** (owner) được ghép đôi và thu hồi thiết bị iPhone.
+2. **Chỉ chủ shop** (owner) được kết nối và thu hồi thiết bị iPhone.
 3. **Một QR trả được nhiều lần** cho đến khi đủ hoặc dư: yêu cầu ở `partially_paid` và vẫn nhận tiền cho tới khi
    `paid_amount ≥ amount`. Phần dư ghi vào tài khoản khách (`prepaid_balance`, đã có). Khách lẻ không có tài
    khoản thì phần dư chỉ được ghi nhận và cảnh báo, chờ thu ngân xử lý.
