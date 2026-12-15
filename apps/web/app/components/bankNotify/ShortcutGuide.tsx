@@ -35,6 +35,15 @@ function DownloadQr({ href }: { href: string }) {
   )
 }
 
+/** Screenshot of the iPhone screen for a step (public/guide/bank-notify), opens full size on click */
+function Shot({ src, alt }: { src: string; alt: string }) {
+  return (
+    <a href={src} target="_blank" rel="noreferrer" className="mt-2 block w-full max-w-sm">
+      <img src={src} alt={alt} loading="lazy" className="w-full rounded-lg border border-slate-200 shadow-sm" />
+    </a>
+  )
+}
+
 /** Name of a button or option as it appears on the iPhone */
 const Ui = ({ children }: { children: ReactNode }) => <b className="font-semibold text-slate-900">“{children}”</b>
 
@@ -113,6 +122,7 @@ export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconc
               <li>
                 Ở dòng trên cùng <Ui>Khi tôi nhận được thông báo từ</Ui>, chạm chỗ chọn ứng dụng, chọn app ngân hàng của bạn (ví dụ VCB Digibank,
                 Agribank Plus, TPBank Mobile), chạm <Ui>Xong</Ui>. Nhiều app ngân hàng: chạm dấu <b>+</b> cạnh tên app để thêm.
+                <Shot src="/guide/bank-notify/02-chon-ngan-hang.jpg" alt="Dòng “Khi tôi nhận được thông báo từ Ứng dụng”: chạm “Ứng dụng” để chọn app ngân hàng" />
               </li>
               <li>
                 Trên trang này, bấm{' '}
