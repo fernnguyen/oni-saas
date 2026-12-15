@@ -3,8 +3,21 @@
 Quyết định 2026-12-15: ONI phát hành Phím tắt mẫu cho mọi shop. Phím tắt mẫu **không chứa bí mật**: khoá thiết bị
 chỉ được tạo khi chủ shop quét mã kết nối, và được lưu trong một tệp trên iPhone.
 
-Ai dựng mẫu: một người của ONI, trên iPhone iOS 17+, rồi *Chia sẻ › Sao chép liên kết iCloud* cho từng Phím tắt.
-Đặt hai liên kết vào biến môi trường của web để trang Cài đặt hiển thị nút tải:
+**Tệp mẫu được sinh từ code** (2026-12-15): `scripts/shortcuts/build_shortcuts.py` dựng hai Phím tắt dưới đây,
+ký bằng `shortcuts sign --mode anyone` (cần một máy Mac đăng nhập iCloud) và ghi vào `apps/web/public/shortcuts/`:
+
+- `/shortcuts/oni-ket-noi-iphone.shortcut`
+- `/shortcuts/oni-gui-thong-bao-chuyen-khoan.shortcut`
+
+Trang *Cài đặt › Đối soát tự động* (khi chọn iPhone) có link tải và mã QR của hai tệp để quét bằng Camera iPhone.
+Sửa Phím tắt thì sửa script rồi chạy lại:
+
+```
+python3 scripts/shortcuts/build_shortcuts.py
+```
+
+Nếu muốn dùng bản dựng tay trên iPhone (*Chia sẻ › Sao chép liên kết iCloud*), đặt hai biến dưới đây; chúng được ưu
+tiên hơn tệp trong `public/shortcuts`. Đây là biến `NEXT_PUBLIC_*`, phải có lúc build (thêm vào `deploy.yml`):
 
 ```
 NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL=https://www.icloud.com/shortcuts/…
@@ -25,14 +38,15 @@ NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL=https://www.icloud.com/shortcuts/…
 
 ## 2. "ONI – Gửi thông báo chuyển khoản"
 
-Nhận đầu vào là văn bản (nội dung thông báo).
+Nhận đầu vào là thông báo hoặc văn bản (tự động hoá truyền vào).
 
 | # | Hành động | Cấu hình |
 |---|---|---|
-| 1 | Lấy tệp từ thư mục | `Shortcuts/ONI/device.json`; nếu không có → Dừng phím tắt |
-| 2 | Lấy từ điển từ đầu vào | từ tệp ở bước 1 |
-| 3 | Tạo hàm băm | SHA256 của *Đầu vào phím tắt* |
-| 4 | Nhận nội dung của URL | URL = giá trị `url`; **POST**; Tiêu đề `X-Oni-Device-Key` = giá trị `key`, `Content-Type` = `application/json`; Nội dung JSON: `event_id` = *Hàm băm*, `app` = tên app ngân hàng, `message` = *Đầu vào phím tắt* |
+| 1 | Lấy tệp | `ONI/device.json`; không có → thông báo "ONI chưa kết nối", Dừng phím tắt |
+| 2 | Lấy từ điển từ đầu vào | từ tệp ở bước 1; lấy giá trị `key`, `url` |
+| 3 | Lấy văn bản từ đầu vào | *Đầu vào phím tắt*; rỗng → Dừng phím tắt |
+| 4 | Tạo hàm băm | SHA256 của văn bản ở bước 3 |
+| 5 | Nhận nội dung của URL | URL = `url`; **POST**; Tiêu đề `X-Oni-Device-Key` = `key`; Nội dung JSON: `event_id` = *Hàm băm*, `message` = văn bản ở bước 3 |
 
 Không hiện thông báo khi thành công (tránh làm phiền mỗi lần tiền về).
 

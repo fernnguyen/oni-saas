@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Smartphone, ShieldCheck, ShieldOff, ShieldAlert, Plus, Download, Zap, Hand } from 'lucide-react'
+import QRCode from 'qrcode'
 import { SlideOver } from '@/app/components/ui/SlideOver'
 import { EmptyState } from '@/app/components/ui/EmptyState'
 import { useConfirm } from '@/app/components/ui/ConfirmProvider'
@@ -22,8 +23,25 @@ interface Props {
   reconcileHref?: string
 }
 
-const templatePairUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL || ''
-const templateNotifyUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL || ''
+// Signed templates built by scripts/shortcuts/build_shortcuts.py and served from public/shortcuts.
+// An iCloud link in NEXT_PUBLIC_ONI_SHORTCUT_* (a template rebuilt on an iPhone) takes precedence.
+const templatePairUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_PAIR_URL || '/shortcuts/oni-ket-noi-iphone.shortcut'
+const templateNotifyUrl = process.env.NEXT_PUBLIC_ONI_SHORTCUT_NOTIFY_URL || '/shortcuts/oni-gui-thong-bao-chuyen-khoan.shortcut'
+
+/** QR of a download link, so the owner can open it on the iPhone from a computer screen */
+function DownloadQr({ href, label }: { href: string; label: string }) {
+  const [src, setSrc] = useState('')
+  useEffect(() => {
+    const abs = new URL(href, window.location.origin).toString()
+    QRCode.toDataURL(abs, { margin: 1, width: 240, errorCorrectionLevel: 'M' }).then(setSrc).catch(() => setSrc(''))
+  }, [href])
+  return (
+    <a href={href} className="flex w-36 flex-col items-center gap-1 rounded-xl border border-slate-200 p-2 text-center hover:border-orange-300">
+      {src ? <img src={src} alt={`Mã QR tải ${label}`} className="h-28 w-28" /> : <span className="h-28 w-28 animate-pulse rounded bg-slate-100" />}
+      <span className="text-xs font-medium text-slate-700">{label}</span>
+    </a>
+  )
+}
 
 export function BankNotifySetup({ shopId, isOwner, reconcileHref }: Props) {
   const queryClient = useQueryClient()
@@ -344,6 +362,13 @@ export function BankNotifySetup({ shopId, isOwner, reconcileHref }: Props) {
           </li>
           <li>Không dán khoá thiết bị vào nơi khác. Mất máy hoặc đổi máy: thu hồi thiết bị ở mục iPhone đã kết nối.</li>
         </ol>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <DownloadQr href={templatePairUrl} label="ONI – Kết nối iPhone" />
+          <DownloadQr href={templateNotifyUrl} label="ONI – Gửi thông báo chuyển khoản" />
+          <p className="max-w-xs text-xs text-slate-500">
+            Đang xem trên máy tính? Mở Camera iPhone quét từng mã để tải Phím tắt, rồi bấm “Thêm phím tắt”.
+          </p>
+        </div>
       </section>
 
       <SlideOver

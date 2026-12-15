@@ -324,5 +324,5 @@ async function withSupabaseSession(req: NextRequest, res: NextResponse): Promise
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|icons/|logos/|fonts/|\\.well-known/|.*\\.(?:wav|mp3|svg|png|jpg|jpeg|gif|webp|ico|webmanifest|ttf|woff|woff2)$).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|icons/|logos/|fonts/|shortcuts/|\\.well-known/|.*\\.(?:wav|mp3|svg|png|jpg|jpeg|gif|webp|ico|webmanifest|ttf|woff|woff2)$).*)'],
 };
