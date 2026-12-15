@@ -10,7 +10,7 @@ interface Props {
   params: Promise<{ slug: string; branch: string }>
 }
 
-// Tài chính › Đối soát gạch nợ: transfer notices from the owner's iPhones and the day reconciliation.
+// Tài chính › Đối soát chuyển khoản: transfer notices from the owner's iPhones and the day reconciliation.
 // Owner and debt / cashbook staff. Setup (connect iPhones, auto-post) lives in Settings › Đối soát tự động.
 export default async function ReconcilePage({ params }: Props) {
   const { slug, branch } = await params
@@ -39,7 +39,7 @@ export default async function ReconcilePage({ params }: Props) {
     <div className="space-y-6">
       <div>
         <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-900">
-          <ClipboardCheck className="h-5 w-5 text-orange-500" /> Đối soát gạch nợ
+          <ClipboardCheck className="h-5 w-5 text-orange-500" /> Đối soát chuyển khoản
         </h1>
         <p className="mt-1 text-sm text-slate-500">
           Thông báo chuyển khoản iPhone của chủ shop gửi về {shop.name}: xác nhận, gán QR, hoàn tác và đối soát theo ngày.

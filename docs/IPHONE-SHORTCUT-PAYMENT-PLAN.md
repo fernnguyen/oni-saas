@@ -289,7 +289,7 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
   *Không phải đơn này*. Kênh realtime dùng cơ chế sẵn có (`REALTIME_SYNC.md`).
 - **Chi tiết đơn / Công nợ khách**: nút *Tạo QR thanh toán* / *Tạo QR thu nợ*, danh sách yêu cầu đã gửi kèm
   trạng thái, huỷ yêu cầu.
-- **Tài chính › Đối soát gạch nợ** (`/reconcile`, dưới Sổ quỹ, Công nợ): đối soát trong ngày và hộp thông báo
+- **Tài chính › Đối soát chuyển khoản** (`/reconcile`, dưới Sổ quỹ, Công nợ): đối soát trong ngày và hộp thông báo
   chuyển khoản: lọc theo trạng thái, xác nhận, gán thủ công vào đơn/khách, từ chối,
   hoàn tác. Xem tin `failed` để gửi mẫu cho đội Oni.
 - **Cài đặt › Đối soát tự động** (cùng mục tài khoản VietQR): chọn **một** cách xác nhận tiền về, SePay hoặc iPhone

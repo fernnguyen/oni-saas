@@ -1,6 +1,6 @@
 'use client'
 
-// Tài chính › Đối soát gạch nợ: transfer notices from the owner's iPhones. Confirm / assign to a QR / dismiss,
+// Tài chính › Đối soát chuyển khoản: transfer notices from the owner's iPhones. Confirm / assign to a QR / dismiss,
 // undo a posting made by mistake, and the day reconciliation below.
 
 import { useState } from 'react'

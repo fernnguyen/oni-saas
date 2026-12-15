@@ -181,7 +181,7 @@ export function BankNotifySetup({ shopId, isOwner, reconcileHref }: Props) {
               {settings?.auto_post === false ? 'Duyệt tay' : 'Tự ghi sổ'}
             </p>
             {settings?.auto_post === false ? (
-              <p className="mt-0.5 text-slate-600">Mọi giao dịch chờ người bấm <b>Xác nhận</b> (ở Tài chính › Đối soát gạch nợ hoặc trên màn QR của POS).</p>
+              <p className="mt-0.5 text-slate-600">Mọi giao dịch chờ người bấm <b>Xác nhận</b> (ở Tài chính › Đối soát chuyển khoản hoặc trên màn QR của POS).</p>
             ) : (
               <p className="mt-0.5 text-slate-600">
                 Tiền vào đúng mã ONI của một QR đang mở, tối đa{' '}
@@ -311,7 +311,7 @@ export function BankNotifySetup({ shopId, isOwner, reconcileHref }: Props) {
       {reconcileHref && (
         <p className="text-xs text-slate-500">
           Xem và xử lý các thông báo đã nhận ở{' '}
-          <a href={reconcileHref} className="font-medium text-orange-600 hover:underline">Tài chính › Đối soát gạch nợ</a>.
+          <a href={reconcileHref} className="font-medium text-orange-600 hover:underline">Tài chính › Đối soát chuyển khoản</a>.
         </p>
       )}
 

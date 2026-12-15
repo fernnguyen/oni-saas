@@ -94,7 +94,7 @@ export async function POST(req: NextRequest) {
       await dispatchNotification(shop.tenant_id, shop.id, 'BANK_NOTIFY_RECEIVED', {
         title: `📲 Chuyển khoản +${vnd}đ (iPhone) - ${shop.name}`,
         message: out.posted
-          ? `${out.device_name}: ${out.match_reason}. Có thể hoàn tác trong Tài chính › Đối soát gạch nợ nếu nhầm.`
+          ? `${out.device_name}: ${out.match_reason}. Có thể hoàn tác trong Tài chính › Đối soát chuyển khoản nếu nhầm.`
           : `${out.device_name}: ${out.match_reason || 'Chưa khớp yêu cầu thanh toán nào'}\nChờ xác nhận trên ONI.`,
         url: `/${shop.slug}/reconcile`,
         data: { signal_id: out.signal_id, match_status: out.match_status },

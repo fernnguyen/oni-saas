@@ -2649,7 +2649,7 @@ export function CheckoutModal({
                         disabled={confirmingSignal === sg.id}
                         onClick={() => confirm({
                           title: `Xác nhận đã nhận ${fmtVND(Number(sg.amount) || 0)}?`,
-                          description: 'Tiền sẽ được ghi vào đơn và quỹ ngay. Nếu nhầm, quản lý có thể Hoàn tác trong Tài chính › Đối soát gạch nợ.',
+                          description: 'Tiền sẽ được ghi vào đơn và quỹ ngay. Nếu nhầm, quản lý có thể Hoàn tác trong Tài chính › Đối soát chuyển khoản.',
                           confirmLabel: 'Xác nhận',
                           variant: 'success',
                           onConfirm: async () => {

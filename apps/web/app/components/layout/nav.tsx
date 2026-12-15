@@ -275,7 +275,7 @@ export function buildNavGroups(options: BuildNavOptions, permissions: string[]):
       items: [
         { href: joinPath(base, '/cashbook'),           label: 'Sổ quỹ',       icon: Wallet,  permission: 'cashbook.view' },
         { href: joinPath(base, '/debt'),       label: 'Công nợ',          icon: Scale,     permission: 'debt.view' },
-        { href: joinPath(base, '/reconcile'),  label: 'Đối soát gạch nợ', icon: ClipboardCheck, permission: 'debt.view' },
+        { href: joinPath(base, '/reconcile'),  label: 'Đối soát chuyển khoản', icon: ClipboardCheck, permission: 'debt.view' },
       ],
     },
     {
