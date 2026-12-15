@@ -147,6 +147,7 @@ export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconc
               <li>
                 iPhone hỏi <Ui>Cho phép … gửi 1 mục văn bản đến …oni.vn?</Ui>: chạm <Ui>Luôn cho phép</Ui>. Nếu chọn “Cho phép một lần”, mỗi lần có
                 chuyển khoản iPhone sẽ dừng lại để hỏi. Không chụp hay gửi màn hình này cho ai: nó hiện khoá của iPhone.
+                <Shot src="/guide/bank-notify/02c-luon-cho-phep.jpg" alt="Hộp xin quyền gửi văn bản: chạm “Luôn cho phép”" />
               </li>
               <li>
                 iPhone hiện <Ui>Kết nối thành công</Ui>, và bước này trên trang chuyển màu xanh. iPhone đã từng kết nối với ONI thì phím tắt bỏ qua
