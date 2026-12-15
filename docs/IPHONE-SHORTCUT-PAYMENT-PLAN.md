@@ -302,7 +302,7 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
 |---|---|---|
 | P0 | PR #16 webhook SePay | ✅ đã mở PR |
 | P1 ✅ | `payment_requests` + QR theo mã `ONI…` ở CheckoutModal và công nợ khách, trang `/pay/{token}` gửi khách. SePay khớp theo mã mới | Luồng tạo đơn → gửi QR chạy được với SePay |
-| P2 ✅ | Ghép đôi iPhone, `POST /api/ingest/bank-notify`, parser TPBank/VCB/MB, `bank_signals`, hộp tin | Chủ shop thấy tiền về trong Oni |
+| P2 ✅ | Ghép đôi iPhone, `POST /api/ingest/bank-notify`, parser lấy từ pay-personal (MIT, `bankNotify/vendor/payPersonal`, kiểm bằng 176 tin mẫu của họ), `bank_signals`, hộp tin | Chủ shop thấy tiền về trong Oni |
 | P3 | Khớp theo mã, gợi ý realtime ở POS, nút Xác nhận, `postBankTransferTx` + công nợ khách + phân bổ thu nợ, hoàn tác | Thu ngân gạch nợ 1 chạm |
 | P4 | Tự áp dụng có điều kiện (§7.3), cảnh báo bất thường, báo cáo đối soát | Đơn nhỏ tự cập nhật |
 | P5 | SePay ghi vào `bank_signals`, chống trùng chéo nguồn | Một hộp tin cho mọi nguồn |

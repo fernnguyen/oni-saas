@@ -208,8 +208,10 @@ export async function ingestNotification(
     await tx.query(`UPDATE bank_notify_devices SET last_seen_at = $1::timestamp WHERE id = $2 AND tenant_id = $3`, [now, device.id, tenantId])
 
     const parsed = parseBankNotice(body.message, { app: body.app, title: body.title })
-    // OTPs and money going out are dropped without storing their text.
-    if (!parsed.ok && parsed.reason === 'otp') return { http: 202, status: 'ignored', reason: 'otp' }
+    // OTPs, promotions / reminders / failed transfers and money going out are dropped without storing their text.
+    if (!parsed.ok && (parsed.reason === 'otp' || parsed.reason === 'not_transaction')) {
+      return { http: 202, status: 'ignored', reason: parsed.reason }
+    }
     if (parsed.ok && parsed.direction === 'out') return { http: 202, status: 'ignored', reason: 'outgoing' }
     if (parsed.ok && !accountMatches(device.account_number, parsed.accountTail)) {
       return { http: 422, status: 'error', error: 'Tài khoản trong tin không khớp tài khoản đã gắn với thiết bị' }
@@ -224,7 +226,8 @@ export async function ingestNotification(
     let requestId: string | null = null
     let reason: string | null = parsed.ok ? null : `Không đọc được tin (${parsed.reason})`
     if (parsed.ok) {
-      const codes = extractRequestCodes(parsed.content || body.message)
+      const fromContent = extractRequestCodes(parsed.content)
+      const codes = fromContent.length ? fromContent : extractRequestCodes(body.message)
       if (codes.length) {
         const [req] = await tx.query(
           `SELECT id, code, amount, paid_amount, status FROM payment_requests
