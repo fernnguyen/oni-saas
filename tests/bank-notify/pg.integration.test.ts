@@ -327,7 +327,7 @@ test('the balance is never stored: masked text, no balance column, hashes not de
 
 // ───────────────────────────── auto-post and undo ─────────────────────────────
 
-const AUTO = { auto_post: true, auto_max_amount: 100000 }
+const AUTO = { enabled: true, auto_post: true, auto_max_amount: 100000 }
 const sendAuto = (deviceKey: string, message: string) =>
   ingestNotification(connector, { shopId: BRANCH, deviceKey, body: { event_id: `evt-${++seq}-auto`, app: 'TPBank', message }, settings: AUTO })
 const orderRow = async (id: string) => (await q(`SELECT status, paid_amount, debt_amount, payment_method FROM orders WHERE id = $1 AND tenant_id = $2`, [id, TENANT]))[0]
@@ -486,7 +486,7 @@ test('day reconciliation counts what the phones reported and what became of it',
   const d = await pairDevice()
   await seedOrder('ORD-RC-1', 25000)
   const { request } = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-RC-1', fundId: 'PF-BND-BANK', createdBy: 'u' })
-  const auto = await ingestNotification(connector, { shopId: BRANCH, deviceKey: d.deviceKey, body: { event_id: `evt-${++seq}-rc`, app: 'TPBank', message: notice('25,000', request.code) }, settings: { auto_post: true, auto_max_amount: 100000 } })
+  const auto = await ingestNotification(connector, { shopId: BRANCH, deviceKey: d.deviceKey, body: { event_id: `evt-${++seq}-rc`, app: 'TPBank', message: notice('25,000', request.code) }, settings: { enabled: true, auto_post: true, auto_max_amount: 100000 } })
   assert.equal((auto as any).match_status, 'confirmed')
   const pend = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+7,000VND SD: 1,000VND ND: chua ro')
   const rej = await signalFor(d.deviceKey, 'TPBank: TK: xxxx1234 PS:+3,000VND SD: 1,000VND ND: bo qua')
@@ -501,4 +501,21 @@ test('day reconciliation counts what the phones reported and what became of it',
   assert.equal(r.pending_items[0].id, pend)
   assert.equal(r.by_source.iphone?.amount, 25000)
   assert.equal(r.pending_items.some((x) => /SD|1,000/.test(x.content || '')), false, 'no balance in the report')
+})
+
+test('a branch on SePay refuses iPhone notices without storing them (the key stays valid)', { skip }, async () => {
+  await freshSlate()
+  const d = await pairDevice()
+  const before = (await q(`SELECT count(*)::int n FROM bank_signals WHERE device_id = $1`, [d.deviceId]))[0].n
+  const off = await ingestNotification(connector, {
+    shopId: BRANCH, deviceKey: d.deviceKey, settings: { enabled: false, auto_post: true, auto_max_amount: 100000 },
+    body: { event_id: `evt-${++seq}-off`, app: 'TPBank', message: 'TPBank: TK: xxxx1234 PS:+5,000VND SD: 1,000VND ND: sepay mode' },
+  })
+  assert.equal(off.http, 403)
+  assert.equal((await q(`SELECT count(*)::int n FROM bank_signals WHERE device_id = $1`, [d.deviceId]))[0].n, before)
+  const wrongKey = await ingestNotification(connector, {
+    shopId: BRANCH, deviceKey: d.deviceKey + 'x', settings: { enabled: false, auto_post: true, auto_max_amount: 100000 },
+    body: { event_id: `evt-${++seq}-off2`, app: 'TPBank', message: 'TPBank: TK: xxxx1234 PS:+5,000VND' },
+  })
+  assert.equal(wrongKey.http, 401, 'a wrong key learns nothing about the mode')
 })

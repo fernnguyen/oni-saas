@@ -7,10 +7,11 @@ import { completePairing } from '@/lib/server/bankNotify/service'
 import { requestOrigin } from '@/lib/server/bankNotify/owner'
 import { supportsPaymentRequests } from '@/lib/server/paymentRequests/service'
 import { badPairCounter, clientIp, ipBlocked, recordBadAttempt } from '@/lib/server/bankNotify/guard'
+import { getBankNotifySettings } from '@/lib/server/bankNotify/settings'
 
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }
 const invalidResponse = () =>
-  NextResponse.json({ error: 'Mã kết nối không hợp lệ hoặc đã hết hạn. Tạo mã mới trong Cài đặt › Thông báo chuyển khoản.' }, { status: 410, headers: NO_STORE })
+  NextResponse.json({ error: 'Mã kết nối không hợp lệ hoặc đã hết hạn. Tạo mã mới trong Cài đặt › Đối soát tự động.' }, { status: 410, headers: NO_STORE })
 
 /** Opened with the phone camera instead of the ONI Shortcut: explain, never pair on GET. */
 export async function GET() {
@@ -42,14 +43,15 @@ export async function POST(req: NextRequest) {
     if (!shop) return invalid()
     const connector = await getConnectorForShop(shop.id, shop.tenant_id)
     if (!supportsPaymentRequests(connector)) return invalid()
+    if (!(await getBankNotifySettings(shop.id)).enabled) return invalidResponse()
 
     const paired = await completePairing(connector, { shopId: shop.id, code })
     if (!paired) return invalid()
 
     await dispatchNotification(shop.tenant_id, shop.id, 'BANK_DEVICE_PAIRED', {
       title: `🔐 iPhone mới kết nối nhận thông báo chuyển khoản - ${shop.name}`,
-      message: `Thiết bị "${paired.name}" vừa được kết nối với tài khoản …${paired.accountTail}. Nếu không phải bạn, thu hồi ngay trong Cài đặt › Thông báo chuyển khoản.`,
-      url: `/${shop.slug}/settings/bank-notify`,
+      message: `Thiết bị "${paired.name}" vừa được kết nối với tài khoản …${paired.accountTail}. Nếu không phải bạn, thu hồi ngay trong Cài đặt › Đối soát tự động.`,
+      url: `/${shop.slug}/settings/sepay`,
       data: { device_id: paired.deviceId },
     })
 

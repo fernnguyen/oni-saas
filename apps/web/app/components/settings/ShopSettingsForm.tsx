@@ -7,7 +7,10 @@ import { BANKS } from '@/lib/constants/banks';
 import { getVerticalConfig, VERTICAL_REGISTRY, INDUSTRY_TYPES, type IndustryType } from '@oni/core';
 import { useConfirm } from '@/app/components/ui/ConfirmProvider';
 import { IndustryIcon } from '../layout/IndustryIcon';
-import { Pencil, X } from 'lucide-react';
+import { Pencil, X, Smartphone, Zap } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { BankNotifySetup } from '@/app/components/bankNotify/BankNotifySetup';
+import { fetchJson as fetchBankNotify, settingsKey as bankNotifyKey, useSettingsQueryFn as bankNotifyQueryFn, type BankNotifySettingsDTO } from '@/app/components/bankNotify/shared';
 import { saveNotificationSettings, generatePairingCode, checkSharedBotConnection, clearPairingCode, revokeSharedBotConnection } from '@/app/t/[slug]/settings/notificationsActions';
 import {
   HRM_NOTIFICATION_EVENTS,
@@ -256,6 +259,49 @@ export function ShopSettingsForm({
   const [activeTab, setActiveTab] = useState<'general' | 'inventory-and-pos' | 'debt' | 'sepay' | 'crm' | 'notification' | 'payment-methods' | 'data-manage' | 'tax-profile'>((initialTab as any) || 'general');
 
   const [isIndustryUnlocked, setIsIndustryUnlocked] = useState(false);
+
+  // Đối soát tự động: one source confirms transfers — SePay webhook or the owner's paired iPhones
+  const queryClient = useQueryClient();
+  const bankNotifyQ = useQuery({ queryKey: bankNotifyKey(shop.id), queryFn: bankNotifyQueryFn(shop.id), enabled: activeTab === 'sepay' });
+  const confirmSource: 'sepay' | 'iphone' = bankNotifyQ.data?.enabled ? 'iphone' : 'sepay';
+  const [switchingSource, setSwitchingSource] = useState(false);
+  async function chooseConfirmSource(next: 'sepay' | 'iphone') {
+    if (next === confirmSource || switchingSource || !bankNotifyQ.data) return;
+    if (!bankNotifyQ.data.is_owner) {
+      toast.error('Chỉ chủ shop được đổi cách xác nhận tiền về');
+      return;
+    }
+    await confirm({
+      title: next === 'iphone' ? 'Chuyển sang iPhone của chủ shop?' : 'Chuyển sang SePay?',
+      description: next === 'iphone'
+        ? (showWebhook ? 'Webhook SePay sẽ bị tắt và xoá khoá. ' : '') +
+          'ONI chỉ nhận thông báo chuyển khoản từ các iPhone chủ shop kết nối.'
+        : 'ONI ngừng nhận thông báo từ iPhone (các máy đã kết nối vẫn được giữ để bật lại sau). Sau đó bật Webhook SePay bên dưới và bấm Lưu.',
+      confirmLabel: 'Chuyển',
+      onConfirm: async () => {
+        setSwitchingSource(true);
+        try {
+          const r = await fetchBankNotify<{ data: BankNotifySettingsDTO }>(`/api/shops/${shop.id}/bank-notify/settings`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: next === 'iphone' }),
+          });
+          queryClient.setQueryData(bankNotifyKey(shop.id), r.data);
+          if (next === 'iphone') {
+            // The server cleared the SePay token; keep the form in step so a later Save does not bring it back
+            setShowWebhook(false);
+            setForm((f) => ({ ...f, sepay_webhook_token: '', sepay_auth_method: 'token_query', sepay_hmac_key: '', sepay_api_key: '', sepay_bank_filter: '', sepay_transaction_type: 'all' }));
+          }
+          toast.success(next === 'iphone' ? 'Đã chuyển sang iPhone của chủ shop' : 'Đã chuyển sang SePay');
+        } catch (e) {
+          toast.error((e as Error).message);
+          throw e;
+        } finally {
+          setSwitchingSource(false);
+        }
+      },
+    });
+  }
   const [isEditingIndustry, setIsEditingIndustry] = useState(false);
 
   const router = useRouter();
@@ -1001,13 +1047,13 @@ export function ShopSettingsForm({
           },
           { 
             id: 'sepay', 
-            label: 'Đối soát tự động (SePay)', 
+            label: 'Đối soát tự động', 
             icon: (
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
             ), 
-            desc: 'Cổng đối soát VietQR & Webhook', 
+            desc: 'VietQR: SePay hoặc iPhone', 
             permission: canManageQr 
           },
           { 
@@ -1789,22 +1835,50 @@ export function ShopSettingsForm({
                 )}
               </Section>
 
-              {/* Section: iPhone transaction notices (alternative to SePay) */}
+              {/* Section: which source confirms transfers (only one) */}
               <Section
-                id="bank-notify"
-                title="Thông báo chuyển khoản từ iPhone"
-                description="Không dùng SePay? iPhone của chủ shop chuyển tiếp thông báo chuyển khoản ngân hàng về ONI để tự gạch nợ đơn và công nợ khách"
+                id="confirm-source"
+                title="Cách xác nhận tiền về"
+                description="Chọn một trong hai. ONI dùng nguồn này để tự gạch nợ đơn và công nợ khách khi khách chuyển khoản theo VietQR"
               >
-                <a
-                  href={`/${shop.slug}/settings/bank-notify`}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm hover:border-orange-300 hover:bg-orange-50/40 transition-colors"
-                >
-                  <span className="text-slate-700">Kết nối iPhone, bật/tắt tự ghi sổ, xem và xử lý các giao dịch đã nhận</span>
-                  <span className="shrink-0 font-semibold text-orange-600">Mở cài đặt →</span>
-                </a>
+                <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Cách xác nhận tiền về">
+                  {([
+                    { id: 'sepay', icon: <Zap className="h-5 w-5" />, title: 'SePay', desc: 'Ngân hàng báo qua webhook SePay. Cần tài khoản SePay.' },
+                    { id: 'iphone', icon: <Smartphone className="h-5 w-5" />, title: 'iPhone của chủ shop', desc: 'Phím tắt trên iPhone chuyển tiếp thông báo chuyển khoản ngân hàng. Không cần dịch vụ ngoài.' },
+                  ] as const).map((opt) => {
+                    const active = confirmSource === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        aria-label={opt.title}
+                        disabled={!bankNotifyQ.data || switchingSource}
+                        onClick={() => chooseConfirmSource(opt.id)}
+                        className={`flex items-start gap-3 rounded-xl border p-4 text-left transition-colors disabled:opacity-60 ${
+                          active ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <span className={`mt-0.5 ${active ? 'text-primary' : 'text-slate-400'}`}>{opt.icon}</span>
+                        <span className="min-w-0">
+                          <span className="flex items-center gap-2 font-semibold text-slate-900">
+                            {opt.title}
+                            {active && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-white">Đang dùng</span>}
+                          </span>
+                          <span className="mt-0.5 block text-xs text-slate-500">{opt.desc}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {bankNotifyQ.data && !bankNotifyQ.data.is_owner && (
+                  <p className="mt-2 text-xs text-slate-500">Chỉ chủ shop được đổi cách xác nhận tiền về.</p>
+                )}
               </Section>
 
               {/* Section: Webhook SEPay */}
+              {confirmSource === 'sepay' && (
               <Section
                 id="sepay-config"
                 title="Cấu hình Cổng đối soát Webhook SEPay"
@@ -1980,6 +2054,7 @@ export function ShopSettingsForm({
                   )}
                 </div>
               </Section>
+              )}
 
               {canManageQr && (
                 <div className="flex items-center gap-3 bg-white border border-slate-200 p-4 rounded-2xl shadow-xs">
@@ -2009,6 +2084,16 @@ export function ShopSettingsForm({
                 </div>
               )}
             </form>
+
+            {confirmSource === 'iphone' && (
+              <Section
+                id="bank-notify"
+                title="iPhone nhận thông báo chuyển khoản"
+                description="Kết nối iPhone, chọn tự ghi sổ hay duyệt tay. Các thông báo đã nhận xem ở Tài chính › Đối soát gạch nợ"
+              >
+                <BankNotifySetup shopId={shop.id} isOwner={!!bankNotifyQ.data?.is_owner} reconcileHref={`/${shop.slug}/reconcile`} />
+              </Section>
+            )}
 
             {/* Khung Kiểm thử & Giả lập Webhook (Simulator Console) */}
             {showWebhook && form.sepay_webhook_token && (

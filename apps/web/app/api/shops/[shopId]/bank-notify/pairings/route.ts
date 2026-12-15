@@ -4,6 +4,7 @@ import { z } from 'zod'
 import QRCode from 'qrcode'
 import { createPairing } from '@/lib/server/bankNotify/service'
 import { requestOrigin } from '@/lib/server/bankNotify/owner'
+import { getBankNotifySettings } from '@/lib/server/bankNotify/settings'
 import { handleApiError } from '../../../_helpers'
 import { paymentRequestErrorResponse } from '../../payment-requests/_shared'
 import { requireOwner } from '../_shared'
@@ -20,6 +21,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ sho
     const { access, denied } = await requireOwner(shopId)
     if (denied) return denied
     const body = schema.parse(await req.json())
+    if (!(await getBankNotifySettings(shopId)).enabled) {
+      return NextResponse.json({ error: 'Chọn “iPhone của chủ shop” trong Cài đặt › Đối soát tự động trước khi kết nối' }, { status: 409 })
+    }
     const p = await createPairing(access.connector, { shopId, fundId: body.fund_id, name: body.name, createdBy: access.userId })
     const origin = requestOrigin(req.headers, req.url)
     const pairUrl = `${origin}/api/public/bank-notify/pair?s=${encodeURIComponent(shopId)}&c=${p.code}`

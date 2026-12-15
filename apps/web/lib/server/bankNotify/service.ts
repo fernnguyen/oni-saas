@@ -171,7 +171,7 @@ export type IngestOutcome =
     }
   | { http: 202; status: 'duplicate' | 'ignored'; reason?: string }
   | {
-      http: 400 | 401 | 409 | 422 | 429; status: 'error'; error: string
+      http: 400 | 401 | 403 | 409 | 422 | 429; status: 'error'; error: string
       /** Internal (never sent back): the device behind a 409/422/429, and why it was suspended now */
       device?: { id: string; name: string }
       suspended?: string
@@ -217,6 +217,10 @@ export async function ingestNotification(
     )
     // Same answer for unknown, revoked and suspended keys: nothing to learn by probing.
     if (!device || device.revoked_at || device.suspended_at) return UNAUTHORIZED
+    // The branch switched to SePay: a genuine phone is told so (nothing is stored), the key stays valid
+    if (input.settings && input.settings.enabled === false) {
+      return { http: 403, status: 'error', error: 'Chi nhánh đang dùng SePay, không nhận thông báo từ iPhone' }
+    }
 
     const [rate] = await tx.query(
       `SELECT count(*)::int AS n FROM bank_signals WHERE tenant_id = $1 AND device_id = $2 AND received_at > ($3::timestamp - interval '1 minute')`,
@@ -664,5 +668,10 @@ export async function rejectSignal(connector: IDataConnector, input: { shopId: s
 // ───────────────────────────── Settings ─────────────────────────────
 // Stored in shop_settings (bank_notify_auto_post, bank_notify_auto_max_amount): see ./settings.ts
 
-export interface BankNotifySettings { auto_post: boolean; auto_max_amount: number }
-export const DEFAULT_SETTINGS: BankNotifySettings = { auto_post: true, auto_max_amount: 10_000_000 }
+export interface BankNotifySettings {
+  /** The branch confirms transfers with iPhones (true) or SePay (false); only one source at a time */
+  enabled: boolean
+  auto_post: boolean
+  auto_max_amount: number
+}
+export const DEFAULT_SETTINGS: BankNotifySettings = { enabled: false, auto_post: true, auto_max_amount: 10_000_000 }

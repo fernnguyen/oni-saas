@@ -237,6 +237,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ shop
     delete finalSettingsData.tier_reward_type;
   }
 
+  // One source confirms transfers: turning SePay on (a webhook token) turns the iPhone source off
+  if (typeof finalSettingsData.sepay_webhook_token === 'string' && finalSettingsData.sepay_webhook_token.trim()) {
+    (finalSettingsData as Record<string, unknown>).bank_notify_enabled = false;
+  }
+
   let retryCount = 0;
   let currentPayload = { shop_id: shopId, ...finalSettingsData, updated_at: now };
   let error: any = null;

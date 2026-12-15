@@ -46,6 +46,7 @@ import {
   BedDouble,
   Megaphone,
   Smartphone,
+  ClipboardCheck,
   AlertTriangle,
   UserRoundCog,
   CalendarClock,
@@ -274,6 +275,7 @@ export function buildNavGroups(options: BuildNavOptions, permissions: string[]):
       items: [
         { href: joinPath(base, '/cashbook'),           label: 'Sổ quỹ',       icon: Wallet,  permission: 'cashbook.view' },
         { href: joinPath(base, '/debt'),       label: 'Công nợ',          icon: Scale,     permission: 'debt.view' },
+        { href: joinPath(base, '/reconcile'),  label: 'Đối soát gạch nợ', icon: ClipboardCheck, permission: 'debt.view' },
       ],
     },
     {
@@ -327,7 +329,6 @@ export function buildNavGroups(options: BuildNavOptions, permissions: string[]):
         { href: joinPath(base, '/settings/departments'), label: 'Phòng ban', icon: Network, permission: 'departments.view' },
         { href: joinPath(base, '/settings/kitchen'), label: 'Bar / Bếp', icon: ChefHat, permission: 'settings.view', featureGate: 'kitchen_display' },
         { href: joinPath(base, '/settings/employees'),  label: 'Nhân viên',   icon: Contact,     permission: 'dashboard.view' },
-        { href: joinPath(base, '/settings/bank-notify'), label: 'Thông báo chuyển khoản', icon: Smartphone, permission: 'debt.view' },
         { href: joinPath(base, '/settings/cost-allocation'), label: 'Phân bổ chi phí', icon: Percent, permission: 'settings.view' },
         { href: joinPath(base, '/settings/assets'), label: 'Tài sản', icon: Landmark, permission: 'assets.view' },
         { href: joinPath(base, '/settings/warehouses'), label: 'Danh mục kho', icon: Warehouse, permission: 'settings.view' },

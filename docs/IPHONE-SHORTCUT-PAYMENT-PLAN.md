@@ -244,7 +244,7 @@ Thứ tự khớp:
 3. Không có mã: gợi ý theo **số tiền khớp đúng** với các yêu cầu `pending` tạo trong 30 phút gần nhất. Chỉ
    gợi ý, **không bao giờ** tự áp dụng.
 
-**Đã chốt (P3b, 2026-12-15):** chủ shop chọn một trong hai chế độ ở *Cài đặt › Thông báo chuyển khoản*,
+**Đã chốt (P3b, 2026-12-15):** chủ shop chọn một trong hai chế độ ở *Cài đặt › Đối soát tự động*,
 lưu trong `shop_settings.bank_notify_auto_post` / `bank_notify_auto_max_amount` (Supabase, không thêm bảng):
 
 - **Tự ghi sổ** (mặc định BẬT, ngưỡng 10.000.000đ/giao dịch). Tin được ghi sổ ngay (`resolved_by='auto'`) khi
@@ -289,9 +289,12 @@ Tách `postSepayPaymentTx` (PR #16) thành `postBankTransferTx(tx, { source, sig
   *Không phải đơn này*. Kênh realtime dùng cơ chế sẵn có (`REALTIME_SYNC.md`).
 - **Chi tiết đơn / Công nợ khách**: nút *Tạo QR thanh toán* / *Tạo QR thu nợ*, danh sách yêu cầu đã gửi kèm
   trạng thái, huỷ yêu cầu.
-- **Hộp thông báo chuyển khoản** (`/bank-signals`): lọc theo trạng thái, xác nhận, gán thủ công vào đơn/khách, từ chối,
+- **Tài chính › Đối soát gạch nợ** (`/reconcile`, dưới Sổ quỹ, Công nợ): đối soát trong ngày và hộp thông báo
+  chuyển khoản: lọc theo trạng thái, xác nhận, gán thủ công vào đơn/khách, từ chối,
   hoàn tác. Xem tin `failed` để gửi mẫu cho đội Oni.
-- **Cài đặt → Thông báo chuyển khoản**: danh sách máy (tên, quỹ, 4 số cuối TK, lần cuối gửi, trạng thái), kết nối
+- **Cài đặt › Đối soát tự động** (cùng mục tài khoản VietQR): chọn **một** cách xác nhận tiền về, SePay hoặc iPhone
+  (`shop_settings.bank_notify_enabled`; bật iPhone thì xoá khoá webhook SePay, lưu khoá SePay thì tắt iPhone; chi
+  nhánh đang dùng SePay từ chối tin iPhone với 403 và từ chối kết nối máy mới). Khi chọn iPhone: danh sách máy (tên, quỹ, 4 số cuối TK, lần cuối gửi, trạng thái), kết nối
   bằng QR, thu hồi, ngưỡng tự gạch nợ.
 - **Báo cáo đối soát cuối ngày**: tổng tiền vào theo nguồn và theo trạng thái, kèm danh sách tin chưa xử lý.
   Gửi Telegram/Push cho owner (`TELEGRAM_NOTIFICATIONS.md`).

@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
         await dispatchNotification(shop.tenant_id, shop.id, 'BANK_DEVICE_ALERT', {
           title: `⚠️ iPhone gửi thông báo của tài khoản khác - ${shop.name}`,
           message: `"${device.name}" vừa gửi một thông báo chuyển khoản không thuộc tài khoản đã gắn. ONI đã bỏ qua. Nếu lặp lại ${limit} lần trong 1 giờ, máy sẽ bị tạm khoá.`,
-          url: `/${shop.slug}/settings/bank-notify`,
+          url: `/${shop.slug}/settings/sepay`,
           data: { device_id: device.id },
         })
       }
@@ -82,8 +82,8 @@ export async function POST(req: NextRequest) {
       const name = device?.name ?? (out.status === 'received' ? out.device_name : 'iPhone')
       await dispatchNotification(shop.tenant_id, shop.id, 'BANK_DEVICE_ALERT', {
         title: `🔒 Đã tạm khoá iPhone "${name}" - ${shop.name}`,
-        message: `Lý do: ${suspended}. Máy không gửi được thông báo chuyển khoản cho tới khi chủ shop mở khoá trong Cài đặt › Thông báo chuyển khoản.`,
-        url: `/${shop.slug}/settings/bank-notify`,
+        message: `Lý do: ${suspended}. Máy không gửi được thông báo chuyển khoản cho tới khi chủ shop mở khoá trong Cài đặt › Đối soát tự động.`,
+        url: `/${shop.slug}/settings/sepay`,
         data: { device_id: device?.id ?? (out.status === 'received' ? out.device_id : undefined) },
       })
     }
@@ -94,9 +94,9 @@ export async function POST(req: NextRequest) {
       await dispatchNotification(shop.tenant_id, shop.id, 'BANK_NOTIFY_RECEIVED', {
         title: `📲 Chuyển khoản +${vnd}đ (iPhone) - ${shop.name}`,
         message: out.posted
-          ? `${out.device_name}: ${out.match_reason}. Có thể hoàn tác trong Cài đặt › Thông báo chuyển khoản nếu nhầm.`
+          ? `${out.device_name}: ${out.match_reason}. Có thể hoàn tác trong Tài chính › Đối soát gạch nợ nếu nhầm.`
           : `${out.device_name}: ${out.match_reason || 'Chưa khớp yêu cầu thanh toán nào'}\nChờ xác nhận trên ONI.`,
-        url: `/${shop.slug}/settings/bank-notify`,
+        url: `/${shop.slug}/reconcile`,
         data: { signal_id: out.signal_id, match_status: out.match_status },
       })
     }
