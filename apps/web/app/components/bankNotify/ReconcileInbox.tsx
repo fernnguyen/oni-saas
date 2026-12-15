@@ -19,6 +19,7 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
   const [busySignal, setBusySignal] = useState<string | null>(null)
   const [assigningId, setAssigningId] = useState<string | null>(null)
   const [assignTo, setAssignTo] = useState('')
+  const [assignNote, setAssignNote] = useState('')
   const signalsQ = useQuery({
     queryKey: ['bank-notify-signals', shopId, statusFilter],
     queryFn: () =>
@@ -34,11 +35,11 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
       fetchJson<{ data: PaymentRequestDTO[] }>(`/api/shops/${shopId}/payment-requests?open=1&limit=100`).then((r) => r.data),
   })
 
-  async function actOnSignal(s: Signal, action: 'confirm' | 'reject' | 'reverse', requestId?: string) {
+  async function actOnSignal(s: Signal, action: 'confirm' | 'reject' | 'reverse', requestId?: string, note?: string) {
     setBusySignal(s.id)
     try {
       if (action === 'confirm') {
-        const r = await confirmBankSignal(shopId, s.id, requestId)
+        const r = await confirmBankSignal(shopId, s.id, requestId, note)
         toast.success(r.status === 'posted' ? `Đã ghi sổ ${vnd(s.amount)}` : (r.reason || 'Khoản này đã được ghi sổ'))
       } else if (action === 'reverse') {
         const r = await reverseBankSignal(shopId, s.id)
@@ -56,7 +57,7 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
     }
   }
 
-  async function askConfirm(s: Signal, requestId?: string) {
+  async function askConfirm(s: Signal, requestId?: string, note?: string) {
     const target = requestId ? (openRequestsQ.data ?? []).find((r) => r.id === requestId) : null
     const code = target?.code ?? s.request_code
     await confirm({
@@ -66,7 +67,7 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
         'Tiền sẽ được gạch vào đơn / công nợ và cộng vào quỹ ngay. Nếu nhầm, có thể Hoàn tác.',
       confirmLabel: 'Ghi sổ',
       variant: 'success',
-      onConfirm: () => actOnSignal(s, 'confirm', requestId),
+      onConfirm: () => actOnSignal(s, 'confirm', requestId, note),
     })
   }
 
@@ -178,6 +179,14 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
                                   </option>
                                 ))}
                               </select>
+                              <input
+                                value={assignNote}
+                                onChange={(e) => setAssignNote(e.target.value)}
+                                maxLength={200}
+                                placeholder="Ghi chú (không bắt buộc)"
+                                aria-label="Ghi chú khi gán QR"
+                                className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs"
+                              />
                               <div className="flex gap-1">
                                 <button type="button" onClick={() => setAssigningId(null)} className="rounded border border-slate-200 px-2 py-1 text-xs">
                                   Huỷ
@@ -185,7 +194,7 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
                                 <button
                                   type="button"
                                   disabled={!assignTo || busySignal === s.id}
-                                  onClick={() => askConfirm(s, assignTo)}
+                                  onClick={() => askConfirm(s, assignTo, assignNote)}
                                   className="rounded bg-emerald-600 px-2 py-1 text-xs text-white disabled:opacity-50"
                                 >
                                   Gán & ghi sổ
@@ -206,7 +215,7 @@ export function ReconcileInbox({ shopId }: { shopId: string }) {
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => { setAssignTo(s.payment_request_id ?? ''); setAssigningId(s.id) }}
+                                  onClick={() => { setAssignTo(s.payment_request_id ?? ''); setAssignNote(''); setAssigningId(s.id) }}
                                   className="rounded border border-emerald-300 px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50"
                                 >
                                   Gán QR

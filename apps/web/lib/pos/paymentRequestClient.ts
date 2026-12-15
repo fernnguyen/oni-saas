@@ -82,11 +82,11 @@ export async function fetchRequestSignals(shopId: string, requestId: string): Pr
   return Array.isArray(json?.data) ? json.data : []
 }
 
-export async function confirmBankSignal(shopId: string, signalId: string, requestId?: string) {
+export async function confirmBankSignal(shopId: string, signalId: string, requestId?: string, note?: string) {
   const res = await fetch(`/api/shops/${shopId}/bank-notify/signals/${signalId}/confirm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(requestId ? { request_id: requestId } : {}),
+    body: JSON.stringify({ ...(requestId ? { request_id: requestId } : {}), ...(note?.trim() ? { note: note.trim() } : {}) }),
   })
   const json = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(json?.error || 'Không xác nhận được')

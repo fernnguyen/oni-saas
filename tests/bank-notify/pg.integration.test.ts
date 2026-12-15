@@ -186,8 +186,8 @@ async function signalFor(deviceKey: string, text: string) {
   assert.equal(out.status, 'received')
   return (out as any).signal_id as string
 }
-const confirmAs = (signalId: string, extra: { requestId?: string; canCollectDebt?: boolean } = {}) =>
-  confirmSignal(connector, { shopId: BRANCH, signalId, by: 'cashier-1', canCollectDebt: extra.canCollectDebt ?? true, requestId: extra.requestId })
+const confirmAs = (signalId: string, extra: { requestId?: string; canCollectDebt?: boolean; note?: string } = {}) =>
+  confirmSignal(connector, { shopId: BRANCH, signalId, by: 'cashier-1', canCollectDebt: extra.canCollectDebt ?? true, requestId: extra.requestId, note: extra.note })
 const sepay = (code: string, amount: number, receiptId: string, reference = '') =>
   connector.withTransaction((tx) => settlePaymentRequestTx(tx, {
     shopId: BRANCH, code, transfer: { receiptId, amount, reference, gateway: 'TPBank', source: 'sepay' },
@@ -287,8 +287,12 @@ test('an unmatched report is assigned by hand; reject closes a report without po
   await seedOrder('ORD-P3-6B', 11000)
   const again = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'ORD-P3-6B', fundId: 'PF-BND-BANK', createdBy: 'u' })
   await assert.rejects(confirmAs(other), /Chọn yêu cầu thanh toán/)
-  assert.equal((await confirmAs(other, { requestId: again.request.id })).status, 'posted')
+  assert.equal((await confirmAs(other, { requestId: again.request.id, note: '  Khách   gửi nhầm nội dung  ' })).status, 'posted')
   assert.equal(await orderPaid('ORD-P3-6B'), 11000)
+  const [noted] = await q(`SELECT match_reason FROM bank_signals WHERE id = $1`, [other])
+  assert.match(noted.match_reason, /Ghi chú: Khách gửi nhầm nội dung$/)
+  const [pay] = await q(`SELECT note FROM payments WHERE tenant_id = $1 AND order_id = 'ORD-P3-6B'`, [TENANT])
+  assert.match(pay.note, /Khách gửi nhầm nội dung/)
   assert.equal(await fundBalance(), before + 11000)
   await assert.rejects(confirmAs(other, { requestId: again.request.id }), /đã được xử lý/)
 })
@@ -509,6 +513,11 @@ test('day reconciliation counts what the phones reported and what became of it',
   assert.equal(r.pending_items[0].id, pend)
   assert.equal(r.by_source.iphone?.amount, 25000)
   assert.equal(r.pending_items.some((x) => /SD|1,000/.test(x.content || '')), false, 'no balance in the report')
+
+  // A range: the same day counted once; a range that ends before today's notices is empty
+  const span = await getReconciliation(connector, BRANCH, '2000-01-01', tenantDay)
+  assert.deepEqual([span.received.count, span.from, span.to], [4, '2000-01-01', tenantDay])
+  assert.equal((await getReconciliation(connector, BRANCH, '2000-01-01', '2000-01-07')).received.count, 0)
 })
 
 test('a branch on SePay refuses iPhone notices without storing them (the key stays valid)', { skip }, async () => {

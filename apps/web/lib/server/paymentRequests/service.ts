@@ -308,6 +308,8 @@ export interface IncomingTransfer {
   reference: string
   gateway: string
   source: 'sepay' | 'iphone' | 'manual'
+  /** Free text from the person who assigned it by hand; goes into the payment and cashbook notes */
+  memo?: string
 }
 
 export interface Allocation { order_id: string; order_no: string; applied: number }
@@ -499,7 +501,7 @@ export async function settlePaymentRequestTx(
   let remainingDebt = 0
   let customerId: string | null = req.customer_id
   const payIdBase = `PAY-${transfer.receiptId.replace(/[^A-Za-z0-9]/g, '').slice(-24)}`
-  const note = `${transfer.source === 'sepay' ? 'SePay' : transfer.source === 'iphone' ? 'iPhone' : 'Thủ công'} · QR ${req.code}${transfer.gateway ? ` · ${transfer.gateway}` : ''}`
+  const note = `${transfer.source === 'sepay' ? 'SePay' : transfer.source === 'iphone' ? 'iPhone' : 'Thủ công'} · QR ${req.code}${transfer.gateway ? ` · ${transfer.gateway}` : ''}${transfer.memo ? ` · ${transfer.memo}` : ''}`
 
   if (req.kind === 'order') {
     const [o] = await tx.query(`SELECT * FROM orders WHERE id = $1 AND tenant_id = $2 AND branch_id = $3 FOR UPDATE`, [req.order_id, tenantId, shopId])
