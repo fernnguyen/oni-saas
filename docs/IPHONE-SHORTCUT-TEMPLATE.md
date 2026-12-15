@@ -44,7 +44,7 @@ Nhận đầu vào là thông báo hoặc văn bản (tự động hoá truyền
 |---|---|---|
 | 1 | Lấy tệp | `ONI/device.txt`; không có → thông báo "ONI chưa kết nối", Dừng phím tắt |
 | 2 | Lấy từ điển từ đầu vào | từ tệp ở bước 1; lấy giá trị `key`, `url` |
-| 3 | Lấy văn bản từ đầu vào | *Đầu vào phím tắt*; rỗng → Dừng phím tắt |
+| 3 | Lấy văn bản từ đầu vào | *Đầu vào phím tắt*; rỗng (chạy tay) → gửi **tin thử** `ONI-KIEM-TRA-KET-NOI`, hiện câu trả lời của ONI ("Kết nối thành công" hoặc lỗi), Dừng phím tắt |
 | 4 | Tạo hàm băm | SHA256 của văn bản ở bước 3 |
 | 5 | Nhận nội dung của URL | URL = `url`; **POST**; Tiêu đề `X-Oni-Device-Key` = `key`; Nội dung JSON: `event_id` = *Hàm băm*, `message` = văn bản ở bước 3 |
 
@@ -68,3 +68,12 @@ Không hiện thông báo khi thành công (tránh làm phiền mỗi lần ti�
 
 Tin ngân hàng thường kèm số dư. ONI **che số dư trước khi lưu** (ví dụ `SD: ***VND`), không lưu số dư ở cột
 nào, và không hiển thị số dư ở đâu. Các mã hash lưu trong ONI cũng được tính sao cho không suy ngược ra số dư.
+
+## Tin thử kết nối
+
+Chạy tay "ONI – Gửi thông báo chuyển khoản" (không có thông báo làm đầu vào) gửi `{"event_id":"oni-test-connection","message":"ONI-KIEM-TRA-KET-NOI"}`.
+ONI kiểm tra khoá và chế độ của chi nhánh, chỉ cập nhật `last_seen_at` của thiết bị (không tạo tin, không ghi sổ) và trả
+`{"status":"test","message":"iPhone … đã kết nối với ONI – <shop>…"}`. Khoá sai/thu hồi/tạm khoá trả 401, chi nhánh đang dùng
+SePay trả 403, cả hai kèm `error` để Phím tắt hiện cho chủ shop. Bước 4 trong Cài đặt › Đối soát tự động chờ `last_seen_at`
+thay đổi để báo "Kết nối thành công" trên web.
+

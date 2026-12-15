@@ -15,7 +15,11 @@ import { getBankNotifySettings } from '@/lib/server/bankNotify/settings'
 
 const MAX_BODY_BYTES = 8 * 1024
 const json = (body: unknown, status: number) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
-const unauthorized = () => json({ status: 'error', error: 'Unauthorized' }, 401)
+// Shown as is by the Shortcut: same text for unknown, revoked and suspended keys (nothing to learn by probing)
+const unauthorized = () => json({
+  status: 'error',
+  error: 'ONI không nhận khoá của iPhone này (chưa kết nối, đã thu hồi hoặc đang tạm khoá). Kiểm tra trong ONI › Cài đặt › Đối soát tự động, rồi chạy lại "ONI – Kết nối iPhone".',
+}, 401)
 const tooMany = () => json({ status: 'error', error: 'Thử quá nhiều lần, đợi ít phút' }, 429)
 
 function deviceKeyFrom(req: NextRequest): string {
@@ -57,6 +61,12 @@ export async function POST(req: NextRequest) {
     const settings = await getBankNotifySettings(shop.id)
     const out = await ingestNotification(connector, { shopId: shop.id, deviceKey: key, body: body.value, settings })
     if (out.http === 401) return badKey()
+    if (out.status === 'test') {
+      return json({
+        status: 'test',
+        message: `iPhone "${out.device_name}" đã kết nối với ONI – ${shop.name}. Từ giờ, khi có chuyển khoản, ONI sẽ tự nhận thông báo.`,
+      }, 200)
+    }
 
     // Device anomalies: notices of another account, or an event id reused for different text
     let suspended = 'suspended' in out ? out.suspended : undefined

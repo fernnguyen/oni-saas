@@ -153,6 +153,33 @@ def pair_shortcut():
 
 # ── 2. ONI – Gửi thông báo chuyển khoản ──────────────────────────────────────
 
+# Keep in sync with CONNECTION_TEST_MESSAGE in apps/web/lib/server/bankNotify/service.ts
+TEST_MESSAGE = 'ONI-KIEM-TRA-KET-NOI'
+
+
+def connection_test(url_ref, key_ref):
+    send, ok, err = (new_id() for _ in range(3))
+    send_out = output_ref(send, 'Contents of URL')
+    ok_out = output_ref(ok, 'Dictionary Value')
+    return [
+        action('downloadurl', UUID=send, WFURL=text(url_ref), WFHTTPMethod='POST', WFHTTPBodyType='JSON',
+               WFHTTPHeaders=dictionary([('X-Oni-Device-Key', key_ref)]),
+               WFJSONValues=dictionary([('event_id', 'oni-test-connection'), ('message', TEST_MESSAGE)])),
+        action('getvalueforkey', UUID=ok, WFGetDictionaryValueType='Value', WFDictionaryKey='message',
+               WFInput=attachment(send_out)),
+        action('getvalueforkey', UUID=err, WFGetDictionaryValueType='Value', WFDictionaryKey='error',
+               WFInput=attachment(send_out)),
+        *if_no_value(ok_out, [
+            action('alert', WFAlertActionTitle='Chưa kết nối được ONI',
+                   WFAlertActionMessage=text(output_ref(err, 'Dictionary Value')), WFAlertActionCancelButtonShown=False),
+            action('exit'),
+        ]),
+        action('alert', WFAlertActionTitle='Kết nối thành công', WFAlertActionMessage=text(ok_out),
+               WFAlertActionCancelButtonShown=False),
+        action('exit'),
+    ]
+
+
 def notify_shortcut():
     file_, conf, key, url, msg, digest, send = (new_id() for _ in range(7))
     conf_out = output_ref(conf, 'Dictionary')
@@ -161,7 +188,8 @@ def notify_shortcut():
     actions = [
         action('comment', WFCommentActionText=(
             'ONI – Gửi thông báo chuyển khoản. Chạy từ Tự động hoá "Khi tôi nhận được thông báo từ" app ngân hàng, '
-            'đầu vào là thông báo. Chạy "ONI – Kết nối iPhone" trước. Không chỉnh khoá trong tệp ONI/device.txt.')),
+            'đầu vào là thông báo. Chạy "ONI – Kết nối iPhone" trước. Bấm chạy tay (không có thông báo) để gửi tin thử. '
+            'Không chỉnh khoá trong tệp ONI/device.txt.')),
         action('documentpicker.open', UUID=file_, WFGetFilePath=DEVICE_FILE, WFShowFilePicker=False,
                WFFileErrorIfNotFound=False),
         *if_no_value(output_ref(file_, 'File'), [
@@ -176,7 +204,8 @@ def notify_shortcut():
                WFInput=attachment(conf_out)),
         # The notification (or text) passed in by the automation, as plain text
         action('detect.text', UUID=msg, WFInput=attachment(SHORTCUT_INPUT)),
-        *if_no_value(msg_out, [action('exit')]),
+        # Run by hand (no notification): send ONI's fixed connection test and show the answer
+        *if_no_value(msg_out, connection_test(output_ref(url, 'Dictionary Value'), output_ref(key, 'Dictionary Value'))),
         # Same notice delivered twice → same event_id → ONI records it once
         action('hash', UUID=digest, WFHashType='SHA256', WFInput=attachment(msg_out)),
         action('downloadurl', UUID=send, WFURL=text(output_ref(url, 'Dictionary Value')), WFHTTPMethod='POST',
