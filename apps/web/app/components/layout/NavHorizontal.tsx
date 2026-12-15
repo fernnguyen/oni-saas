@@ -46,6 +46,9 @@ export function NavHorizontal({
   const [moreOpen, setMoreOpen] = useState(false);
   const tabRefs = useRef<(HTMLDivElement | null)[]>([]);
   const tabWidths = useRef<number[]>([]);
+  const overflowRef = useRef<number | null>(null);
+  overflowRef.current = overflowStart;
+  const burst = useRef({ start: 0, count: 0 });
   const canUpgrade = canManageSubscription(permissions);
 
   // Ensure unlabelled group (Tổng quan) is always first, then apply prefs to the rest
@@ -77,22 +80,42 @@ export function NavHorizontal({
     // Tabs moved into "Thêm" are unmounted (ref = null). Count them with their last measured
     // width; skipping them made the row look like it fits, re-render every tab, overflow again
     // and loop forever (visible jitter on short pages near the scrollbar threshold).
+    // Showing a tab again needs SHOW_SLACK px to spare. Without it a page whose height sits near the
+    // scrollbar threshold loops: hiding a tab changes the height, a classic scrollbar (~15px) goes
+    // away, the row now fits, the tab comes back, the scrollbar returns... React stops it with
+    // "Maximum update depth exceeded" (#185) and the page shows "This page couldn't load".
+    const SHOW_SLACK = 32;
+    let cutoffWithSlack: number | null = null;
     const count = Math.max(tabRefs.current.length, tabWidths.current.length);
     for (let i = 0; i < count; i++) {
       const el = tabRefs.current[i];
       if (el) tabWidths.current[i] = el.offsetWidth;
       accumulated += tabWidths.current[i] ?? 0;
-      if (accumulated > containerWidth && cutoff === null) {
-        cutoff = i;
-      }
+      if (accumulated > containerWidth && cutoff === null) cutoff = i;
+      if (accumulated > containerWidth - SHOW_SLACK && cutoffWithSlack === null) cutoffWithSlack = i;
     }
-    setOverflowStart(cutoff);
+
+    const shown = (c: number | null) => (c === null ? Infinity : c);
+    const current = overflowRef.current;
+    let next = current;
+    if (shown(cutoff) < shown(current)) next = cutoff; // too wide: hide at once
+    else if (shown(cutoffWithSlack) > shown(current)) next = cutoffWithSlack; // room to spare: show more
+    if (next === current) return;
+
+    // Last guard: a synchronous loop re-measures many times within a few ms; stop it there.
+    // Time-based, not requestAnimationFrame: background tabs do not run rAF, which would jam the counter.
+    const now = performance.now();
+    if (now - burst.current.start > 50) burst.current = { start: now, count: 0 };
+    if (++burst.current.count > 8) return;
+    setOverflowStart(next);
   }, []);
 
   // Group set/order changed: cached widths no longer match their indexes.
   const mainKey = main.map((g) => g.label ?? '').join('|');
   useLayoutEffect(() => {
     tabWidths.current = [];
+    // New tab set: measure from scratch (all tabs shown), or the slack rule could keep stale cutoffs
+    overflowRef.current = null;
   }, [mainKey]);
 
   // Re-measure after every cutoff change too: newly shown tabs get their real width cached,
