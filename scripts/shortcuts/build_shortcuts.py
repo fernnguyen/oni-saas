@@ -5,6 +5,8 @@ Build the ONI iPhone Shortcut template (docs/IPHONE-SHORTCUT-TEMPLATE.md) from c
     python3 scripts/shortcuts/build_shortcuts.py            # writes apps/web/public/shortcuts/*.shortcut
     python3 scripts/shortcuts/build_shortcuts.py --unsigned # plist only (no macOS / iCloud needed)
 
+To share by AirDrop or chat, send scripts/shortcuts/share/<Vietnamese name>.shortcut: iOS names the Shortcut after the file.
+
 Signing uses macOS `shortcuts sign --mode anyone` (needs a Mac signed in to iCloud). iOS only imports signed files.
 The template holds no secret: the device key is created on the first run, from the one-time pairing link (copied in ONI
 or scanned from its QR), and is kept in a file on the iPhone (Shortcuts/ONI/device.txt).
@@ -12,6 +14,7 @@ or scanned from its QR), and is kept in a file on the iPhone (Shortcuts/ONI/devi
 import argparse
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +22,9 @@ import uuid
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT_DIR = os.path.join(ROOT, 'apps', 'web', 'public', 'shortcuts')
+# iOS names an imported Shortcut after the file. The web download gets the Vietnamese name from next.config.mjs;
+# AirDrop / Zalo send the file as it is, so a copy named for people is written here (not committed).
+SHARE_DIR = os.path.join(ROOT, 'scripts', 'shortcuts', 'share')
 # iOS saves text as .txt whatever the path says (device.json became device.txt), so name it that way
 DEVICE_FILE = 'ONI/device.txt'
 OBJ = '￼'  # placeholder a variable occupies inside a text field
@@ -269,6 +275,9 @@ def notify_shortcut():
 SHORTCUTS = {
     'oni-gui-thong-bao-chuyen-khoan.shortcut': notify_shortcut,
 }
+DISPLAY_NAMES = {
+    'oni-gui-thong-bao-chuyen-khoan.shortcut': 'ONI – Gửi thông báo chuyển khoản.shortcut',
+}
 
 
 def main():
@@ -300,6 +309,11 @@ def main():
                 sys.exit(f'signing {name} failed: {res.stderr.strip() or res.stdout.strip()}')
         os.chmod(target, 0o644)
         print('signed', target)
+        if args.out == OUT_DIR and name in DISPLAY_NAMES:
+            os.makedirs(SHARE_DIR, exist_ok=True)
+            share = os.path.join(SHARE_DIR, DISPLAY_NAMES[name])
+            shutil.copyfile(target, share)
+            print('for AirDrop', share)
 
 
 if __name__ == '__main__':
