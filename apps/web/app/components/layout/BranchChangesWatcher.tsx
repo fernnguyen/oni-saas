@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useBranchChanges, type BranchEvent } from '@/lib/hooks/useBranchChanges'
+import { armNotifyChime, playNotifyChime } from '@/lib/sound/notifyChime'
 
 // Lists that show money a transfer can change. Only queries on screen refetch (React Query keeps the
 // rest stale until they are opened); filters, page, scroll and selection stay as they are.
@@ -41,15 +42,21 @@ export function BranchChangesWatcher({ shopId }: { shopId: string }) {
     // Kitchen screens stay quiet; the POS QR screen already shows its own confirmation
     const onPos = pathname.includes('/channels/pos')
     if (!pathname.includes('/kitchen')) {
+      let shown = 0
       for (const e of events.slice(0, 3)) {
         if (onPos && e.kind === 'order') continue
         const amount = `${e.amount.toLocaleString('vi-VN')}đ`
-        toast.success(e.kind === 'debt' ? `${e.label} đã trả nợ ${amount} qua chuyển khoản` : `Đơn ${e.label} đã nhận chuyển khoản ${amount}`)
+        const via = e.bank ? `qua ${e.bank}` : 'qua chuyển khoản'
+        toast.success(e.kind === 'debt' ? `${e.label} đã trả nợ ${amount} ${via}` : `Đơn ${e.label} đã thanh toán ${amount} ${via}`)
+        shown++
       }
+      if (shown) playNotifyChime()
     }
     if (isBusy()) pendingRef.current = true
     else refresh()
   })
+
+  useEffect(() => armNotifyChime(), [])
 
   // A refresh put off while the person was busy runs as soon as they are done
   useEffect(() => {

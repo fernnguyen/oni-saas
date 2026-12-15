@@ -1,6 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireShopAccess } from '@/lib/server/shopAccess'
 import { handleApiError } from '../../_helpers'
+import { BANKS } from '@/lib/constants/banks'
+
+/** "VCB", "VCB · iPhone", "Vietcombank" → "Vietcombank"; unknown names pass through */
+function bankName(gateway: string | null): string {
+  const token = String(gateway || '').split('·')[0].trim()
+  if (!token || /^iphone$/i.test(token)) return ''
+  const t = token.toUpperCase()
+  const b = (BANKS as any[]).find((x) => [x.code, x.shortName, x.short_name].some((v) => String(v || '').toUpperCase() === t))
+  return b?.shortName || token
+}
 
 /**
  * Cheap "anything new in this branch?" probe for open ONI tabs (no realtime service needed).
@@ -34,11 +44,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ shop
         [tenantId, shopId],
       )
       const v: string | null = row?.v || null
-      let events: Array<{ kind: 'order' | 'debt'; label: string; amount: number; source: string }> = []
+      let events: Array<{ kind: 'order' | 'debt'; label: string; amount: number; source: string; bank: string }> = []
       if (since && v && v > since && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}$/.test(since)) {
         const kinds = [seeOrders ? 'order' : '', seeDebt ? 'debt' : ''].filter(Boolean)
         const rows = await tx.query(
-          `SELECT pr.kind, pr.order_no, pr.customer_name, r.applied, r.source FROM payment_request_receipts r
+          `SELECT pr.kind, pr.order_no, pr.customer_name, r.applied, r.source, r.gateway FROM payment_request_receipts r
              JOIN payment_requests pr ON pr.tenant_id = r.tenant_id AND pr.id = r.request_id
             WHERE r.tenant_id = $1 AND r.branch_id = $2 AND r.created_at > $3::timestamp
               AND pr.kind = ANY($4::varchar[]) AND r.twin_of IS NULL AND r.reversed_at IS NULL AND r.applied > 0
@@ -50,6 +60,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ shop
           label: r.kind === 'debt' ? (r.customer_name || 'Khách hàng') : (r.order_no || ''),
           amount: Number(r.applied) || 0,
           source: r.source,
+          bank: bankName(r.gateway),
         }))
       }
       return { v, events }

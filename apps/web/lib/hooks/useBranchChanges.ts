@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 
-export interface BranchEvent { kind: 'order' | 'debt'; label: string; amount: number; source: string }
+export interface BranchEvent { kind: 'order' | 'debt'; label: string; amount: number; source: string; bank?: string }
 
 const INTERVAL_MS = 15_000
 
