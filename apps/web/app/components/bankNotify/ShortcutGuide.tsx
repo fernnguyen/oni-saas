@@ -110,6 +110,7 @@ export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconc
             <p>
               App Phím tắt mở ra và hỏi có thêm không: chạm <Ui>Thêm phím tắt</Ui>.
             </p>
+            <Shot src="/guide/bank-notify/01-them-phim-tat.jpg" alt="Màn hình “Thêm phím tắt” của ONI – Gửi thông báo chuyển khoản" />
           </div>
         )}
 
@@ -122,7 +123,10 @@ export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconc
               <li>
                 Ở dòng trên cùng <Ui>Khi tôi nhận được thông báo từ</Ui>, chạm chỗ chọn ứng dụng, chọn app ngân hàng của bạn (ví dụ VCB Digibank,
                 Agribank Plus, TPBank Mobile), chạm <Ui>Xong</Ui>. Nhiều app ngân hàng: chạm dấu <b>+</b> cạnh tên app để thêm.
-                <Shot src="/guide/bank-notify/02-chon-ngan-hang.jpg" alt="Dòng “Khi tôi nhận được thông báo từ Ứng dụng”: chạm “Ứng dụng” để chọn app ngân hàng" />
+                <div className="flex flex-wrap gap-3">
+                  <Shot src="/guide/bank-notify/02-chon-ngan-hang.jpg" alt="Dòng “Khi tôi nhận được thông báo từ Ứng dụng”: chạm “Ứng dụng” để chọn app ngân hàng" />
+                  <Shot src="/guide/bank-notify/02b-danh-sach-app.jpg" alt="Danh sách ứng dụng: chọn app ngân hàng, ví dụ VCB Digibank" />
+                </div>
               </li>
               <li>
                 Trên trang này, bấm{' '}
@@ -163,10 +167,13 @@ export function ShortcutGuide({ devices, isOwner, onPair, refreshDevices, reconc
           <div className="space-y-3">
             <ol className="list-[lower-alpha] space-y-2 pl-5">
               <li>
-                Trong phím tắt <Ui>{NAME}</Ui>, chạm dòng báo tự động hoá đang tắt ở trên cùng để bật.
+                Mở phím tắt <Ui>{NAME}</Ui>. Phía trên có dòng <Ui>Mục tự động hóa bị tắt</Ui>: đây là bình thường.
+                <Shot src="/guide/bank-notify/03a-tu-dong-hoa-tat.jpg" alt="Dòng “Mục tự động hóa bị tắt” phía trên “Khi tôi nhận được thông báo từ VCB Digibank”" />
               </li>
               <li>
-                Chọn <Ui>Chạy ngay</Ui> và tắt <Ui>Thông báo khi chạy</Ui>. Chạm <Ui>Xong</Ui>.
+                Chạm <b>nút mũi tên tròn ›</b> ngay cạnh tên app ngân hàng. Hiện ra 2 công tắc: bật <Ui>Tự động hóa</Ui> (màu xanh), tắt{' '}
+                <Ui>Thông báo</Ui>. Chạm <Ui>Xong</Ui>.
+                <Shot src="/guide/bank-notify/03b-bat-tu-dong-hoa.jpg" alt="Công tắc “Tự động hóa” bật, “Thông báo” tắt" />
               </li>
               <li>
                 Chuyển thử một khoản nhỏ vào tài khoản đã chọn. Vài giây sau, khoản tiền hiện ở{' '}

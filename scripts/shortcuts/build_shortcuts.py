@@ -220,7 +220,7 @@ def connection_test(url_ref, key_ref):
             action('exit'),
         ]),
         action('alert', WFAlertActionTitle='Kết nối thành công',
-               WFAlertActionMessage=text(ok_out, '\n\nBước cuối: bật tự động hoá ở dòng trên cùng của phím tắt này.'),
+               WFAlertActionMessage=text(ok_out, '\n\nBước cuối: chạm nút › cạnh tên app ngân hàng ở đầu phím tắt này, bật "Tự động hóa" và tắt "Thông báo".'),
                WFAlertActionCancelButtonShown=False),
         action('exit'),
     ]
@@ -241,7 +241,8 @@ def notify_shortcut():
         action('comment', WFCommentActionText=(
             'ONI – Gửi thông báo chuyển khoản. 1) Ở dòng "Khi tôi nhận được thông báo từ", chọn app ngân hàng. '
             '2) Bấm ▶: lần đầu phím tắt kết nối với ONI (dùng link đã sao chép hoặc quét mã "Kết nối iPhone" trong ONI) '
-            'rồi gửi thử. 3) Bật tự động hoá. Không chỉnh tệp ONI/device.txt.')),
+            'rồi gửi thử. 3) Chạm nút › cạnh tên app ngân hàng: bật "Tự động hóa", tắt "Thông báo". '
+            'Không chỉnh tệp ONI/device.txt.')),
         # The bank notification: from the attached automation, or passed in by an automation that runs this Shortcut
         action('gettext', UUID=msg, WFTextActionText=text(TRIGGER_OUTPUT, SHORTCUT_INPUT)),
         open_key_file(file1),
