@@ -1,6 +1,11 @@
 'use client'
 import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { TAX_INDUSTRY_CONFIG } from '@/lib/taxReporting'
+
+function fmtRate(rate: number) {
+  return `${(rate * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`
+}
 
 interface Props {
   shopId: string
@@ -123,24 +128,11 @@ export function TaxProfileForm({ shopId }: Props) {
             onChange={(e) => setFormData(s => ({ ...s, tax_industry_group: e.target.value }))}
             className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
           >
-            <option value="phan_phoi">Phân phối, cung cấp hàng hóa (1.5%)</option>
-            <option value="dich_vu">Dịch vụ, xây dựng không bao thầu (7%)</option>
-            <option value="san_xuat">Sản xuất, vận tải, dịch vụ kèm hàng hóa (4.5%)</option>
-            <option value="cho_thue">Cho thuê tài sản (7%)</option>
-            <option value="noi_dung_so">Nội dung số (4.5%)</option>
-            <option value="khac">Hoạt động kinh doanh khác (3%)</option>
-          </select>
-        </div>
-        <div>
-          <label className="mb-1 block text-sm font-medium text-slate-700">Kỳ khai thuế</label>
-          <select
-            value={formData.tax_period_type}
-            onChange={(e) => setFormData(s => ({ ...s, tax_period_type: e.target.value }))}
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-          >
-            <option value="annual">Khai theo năm</option>
-            <option value="monthly">Khai theo tháng</option>
-            <option value="quarterly">Khai theo quý</option>
+            {Object.entries(TAX_INDUSTRY_CONFIG).map(([value, config]) => (
+              <option key={value} value={value}>
+                {config.name} (GTGT {fmtRate(config.vatRate)} · TNCN {fmtRate(config.pitRate)})
+              </option>
+            ))}
           </select>
         </div>
       </div>

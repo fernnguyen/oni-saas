@@ -11,3 +11,4 @@ export * from './hotelBillingEngine';
 export * from './utils/business';
 export * from './quickCreateProduct';
 export * from './kitchen';
+export * from './householdTax';

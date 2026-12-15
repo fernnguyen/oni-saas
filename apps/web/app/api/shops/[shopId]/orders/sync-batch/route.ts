@@ -8,6 +8,7 @@ import { RollbackContext } from '@oni/adapters'
 import crypto from 'crypto'
 import { updateCustomerStats } from '@/lib/server/customerStats'
 import { getSystemTaxGroupsCached } from '@/app/api/tax-groups/route'
+import { SYSTEM_TAX_GROUP_FALLBACK } from '@/lib/taxReporting'
 
 const INBOUND_TYPES = ['purchase_in', 'p2p_purchase_in', 'return_in', 'transfer_in']
 const OUTBOUND_TYPES = ['sale_out', 'transfer_out']
@@ -133,12 +134,7 @@ export async function POST(
 
     let systemTaxGroups = await getSystemTaxGroupsCached().catch(() => [])
     if (!systemTaxGroups || systemTaxGroups.length === 0) {
-      systemTaxGroups = [
-        { id: '1', code: 'phan_phoi', name: 'Phân phối, cung cấp hàng hóa', vat_rate: 1.0, pit_rate: 0.5, active: true },
-        { id: '2', code: 'dich_vu', name: 'Dịch vụ, xây dựng không bao thầu nguyên vật liệu', vat_rate: 5.0, pit_rate: 2.0, active: true },
-        { id: '3', code: 'san_xuat', name: 'Sản xuất, vận tải, dịch vụ có gắn với hàng hóa, xây dựng có bao thầu nguyên vật liệu', vat_rate: 3.0, pit_rate: 1.5, active: true },
-        { id: '4', code: 'khac', name: 'Hoạt động kinh doanh khác', vat_rate: 2.0, pit_rate: 1.0, active: true }
-      ]
+      systemTaxGroups = SYSTEM_TAX_GROUP_FALLBACK
     }
 
     // --- KIỂM TRA KHÓA SỔ THUẾ (TAX LOCKDOWN) ---

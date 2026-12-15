@@ -1,13 +1,11 @@
+import { HOUSEHOLD_TAX_GROUPS, type HouseholdTaxGroupCode } from '@oni/core'
+
+export { SYSTEM_TAX_GROUP_FALLBACK, resolveTaxGroupCode } from '@oni/core'
+
 export const TAX_EXEMPT_REVENUE_THRESHOLD = 1_000_000_000
 
-export type TaxPeriodType = 'monthly' | 'quarterly' | 'annual'
-export type TaxIndustryGroup =
-  | 'phan_phoi'
-  | 'dich_vu'
-  | 'san_xuat'
-  | 'cho_thue'
-  | 'noi_dung_so'
-  | 'khac'
+export type TaxPeriodType = 'monthly' | 'quarterly' | 'semiannual' | 'annual'
+export type TaxIndustryGroup = HouseholdTaxGroupCode
 
 export interface TaxPeriod {
   type: TaxPeriodType
@@ -16,6 +14,8 @@ export interface TaxPeriod {
   year: number
   month?: number
   quarter?: number
+  /** 1 = 6 tháng đầu năm, 2 = 6 tháng cuối năm. */
+  half?: 1 | 2
   label: string
 }
 
@@ -37,53 +37,31 @@ export interface AnnualTaxData {
   totalReturns?: number
 }
 
-export const TAX_INDUSTRY_CONFIG: Record<
+const TEMPLATE_KEYS: Record<TaxIndustryGroup, string> = {
+  phan_phoi: 'pp',
+  dich_vu: 'dv',
+  san_xuat: 'sx',
+  cho_thue: 'ct',
+  noi_dung_so: 'nds',
+  khac: 'k',
+}
+
+/** Tỷ lệ dạng thập phân (0.01 = 1%), sinh từ HOUSEHOLD_TAX_GROUPS trong @oni/core. */
+export const TAX_INDUSTRY_CONFIG = Object.fromEntries(
+  HOUSEHOLD_TAX_GROUPS.map((group) => [
+    group.code,
+    {
+      name: group.name,
+      shortName: group.shortName,
+      templateKey: TEMPLATE_KEYS[group.code],
+      vatRate: group.vat_rate / 100,
+      pitRate: group.pit_rate / 100,
+    },
+  ])
+) as Record<
   TaxIndustryGroup,
   { name: string; shortName: string; templateKey: string; vatRate: number; pitRate: number }
-> = {
-  phan_phoi: {
-    name: 'Phân phối, cung cấp hàng hóa',
-    shortName: 'Phân phối',
-    templateKey: 'pp',
-    vatRate: 0.01,
-    pitRate: 0.005,
-  },
-  dich_vu: {
-    name: 'Dịch vụ, xây dựng không bao thầu nguyên vật liệu',
-    shortName: 'Dịch vụ',
-    templateKey: 'dv',
-    vatRate: 0.05,
-    pitRate: 0.02,
-  },
-  san_xuat: {
-    name: 'Sản xuất, vận tải, dịch vụ có gắn với hàng hóa',
-    shortName: 'Sản xuất',
-    templateKey: 'sx',
-    vatRate: 0.03,
-    pitRate: 0.015,
-  },
-  cho_thue: {
-    name: 'Hoạt động cho thuê tài sản (trừ bất động sản)',
-    shortName: 'Cho thuê',
-    templateKey: 'ct',
-    vatRate: 0.05,
-    pitRate: 0.02,
-  },
-  noi_dung_so: {
-    name: 'Nội dung thông tin số',
-    shortName: 'Nội dung số',
-    templateKey: 'nds',
-    vatRate: 0.03,
-    pitRate: 0.015,
-  },
-  khac: {
-    name: 'Hoạt động kinh doanh khác',
-    shortName: 'Khác',
-    templateKey: 'k',
-    vatRate: 0.02,
-    pitRate: 0.01,
-  },
-}
+>
 
 function pad2(value: number) {
   return String(value).padStart(2, '0')
@@ -94,7 +72,7 @@ function lastDayOfMonth(year: number, month: number) {
 }
 
 export function asTaxPeriodType(value: string | null | undefined): TaxPeriodType {
-  return value === 'monthly' || value === 'quarterly' || value === 'annual'
+  return value === 'monthly' || value === 'quarterly' || value === 'semiannual' || value === 'annual'
     ? value
     : 'annual'
 }
@@ -112,6 +90,18 @@ export function getTaxPeriodRange(type: TaxPeriodType, anchorDate: string): TaxP
       to: `${year}-12-31`,
       year,
       label: `Năm ${year}`,
+    }
+  }
+
+  if (type === 'semiannual') {
+    const half: 1 | 2 = month <= 6 ? 1 : 2
+    return {
+      type,
+      from: half === 1 ? `${year}-01-01` : `${year}-07-01`,
+      to: half === 1 ? `${year}-06-30` : `${year}-12-31`,
+      year,
+      half,
+      label: `${half === 1 ? '6 tháng đầu năm' : '6 tháng cuối năm'} ${year}`,
     }
   }
 
@@ -145,13 +135,47 @@ export function getTaxIndustryGroup(value: string | undefined): TaxIndustryGroup
     : 'khac'
 }
 
-export function formatDocxNumber(value: number | undefined) {
-  if (!value || value <= 0) return ''
-  return Math.round(value).toLocaleString('vi-VN')
-}
-
 export function requiresPeriodicCnkd(annualRevenue: number) {
   return annualRevenue > TAX_EXEMPT_REVENUE_THRESHOLD
+}
+
+/**
+ * Thuế ước tính theo phương pháp tỷ lệ % trên doanh thu (NĐ 68/2026 sửa bởi
+ * NĐ 141/2026). GTGT tính trên doanh thu của kỳ; TNCN chỉ tính trên phần
+ * doanh thu lũy kế năm vượt ngưỡng 1 tỷ, phân bổ cho kỳ theo lũy kế.
+ * `priorRevenue` = doanh thu từ đầu năm đến trước ngày đầu kỳ.
+ * Xem docs/TAX-HKD-2026.md.
+ */
+export function estimateRevenueMethodTax(
+  industry: TaxIndustryGroup,
+  periodRevenue: number,
+  priorRevenue = 0
+) {
+  const config = TAX_INDUSTRY_CONFIG[industry]
+  const revenue = Math.max(0, periodRevenue)
+  const prior = Math.max(0, priorRevenue)
+  const excessBefore = Math.max(0, prior - TAX_EXEMPT_REVENUE_THRESHOLD)
+  const excessAfter = Math.max(0, prior + revenue - TAX_EXEMPT_REVENUE_THRESHOLD)
+  const pitTaxableRevenue = excessAfter - excessBefore
+  return {
+    vatRevenue: revenue,
+    vatTax: Math.round(revenue * config.vatRate),
+    pitTaxableRevenue,
+    pitTax: Math.round(pitTaxableRevenue * config.pitRate),
+  }
+}
+
+/** Doanh thu từ đầu năm đến trước tháng `fromMonth` (1–12). */
+export function revenueBeforeMonth(
+  monthlyRevenue: Record<string, number> | undefined,
+  fromMonth: number
+) {
+  if (!monthlyRevenue) return 0
+  let sum = 0
+  for (let month = 1; month < fromMonth; month += 1) {
+    sum += monthlyRevenue[String(month)] ?? 0
+  }
+  return sum
 }
 
 export function getMissingTaxProfileFields(
@@ -164,58 +188,4 @@ export function getMissingTaxProfileFields(
   if (!profile.tax_industry_group) missing.push('Ngành nghề tính thuế')
   if (options.requireAddress && !profile.address) missing.push('Trụ sở kinh doanh')
   return missing
-}
-
-export function buildCnkdTemplateData(
-  profile: TaxProfile,
-  revenue: number,
-  period: TaxPeriod
-) {
-  const industry = getTaxIndustryGroup(profile.tax_industry_group)
-  const config = TAX_INDUSTRY_CONFIG[industry]
-  const result: Record<string, string> = {
-    tax_owner_name: profile.tax_owner_name || profile.shop_name || '',
-    tax_id: profile.tax_id || '',
-    tru_so_kinh_doanh: profile.address || '',
-    tax_industry_group_name: config.name,
-    tax_period_label: period.label,
-    tax_month: period.type === 'monthly' ? String(period.month) : '',
-    tax_month_year: period.type === 'monthly' ? String(period.year) : '',
-    tax_quarter: period.type === 'quarterly' ? String(period.quarter) : '',
-    tax_quarter_year: period.type === 'quarterly' ? String(period.year) : '',
-    tax_annual_year: period.type === 'annual' ? String(period.year) : '',
-  }
-
-  for (const item of Object.values(TAX_INDUSTRY_CONFIG)) {
-    result[`gtgt_${item.templateKey}`] = ''
-    result[`gtgt_${item.templateKey}_tax`] = ''
-    result[`tncn_${item.templateKey}`] = ''
-    result[`tncn_${item.templateKey}_tax`] = ''
-  }
-
-  result[`gtgt_${config.templateKey}`] = formatDocxNumber(revenue)
-  result[`gtgt_${config.templateKey}_tax`] = formatDocxNumber(revenue * config.vatRate)
-  result[`tncn_${config.templateKey}`] = formatDocxNumber(revenue)
-  result[`tncn_${config.templateKey}_tax`] = formatDocxNumber(revenue * config.pitRate)
-
-  return result
-}
-
-export function buildTknTemplateData(profile: TaxProfile, annualData: AnnualTaxData) {
-  const industry = getTaxIndustryGroup(profile.tax_industry_group)
-  const config = TAX_INDUSTRY_CONFIG[industry]
-  const result: Record<string, string> = {
-    tax_owner_name: profile.tax_owner_name || profile.shop_name || '',
-    tax_id: profile.tax_id || '',
-    tax_year: String(annualData.year),
-    tax_industry_group_name: config.shortName,
-    tkn_08_total_revenue: formatDocxNumber(annualData.yearToDateRevenue),
-    tkn_13_1_total_revenue: formatDocxNumber(annualData.yearToDateRevenue),
-  }
-
-  for (let indicator = 2; indicator <= 15; indicator += 1) {
-    result[`tkn_13_${indicator}`] = ''
-  }
-
-  return result
 }

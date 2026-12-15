@@ -4,7 +4,7 @@ import { getApiBaseUrl, getApiHeaders } from '../api/config';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { eq } from 'drizzle-orm';
 import { formatDateTime } from '../utils/format';
-import { isTimeChargeProduct } from '@oni/core';
+import { isTimeChargeProduct, SYSTEM_TAX_GROUP_FALLBACK } from '@oni/core';
 
 function parseProductMetadata(value: string | null | undefined): Record<string, unknown> | undefined {
   if (!value) return undefined;
@@ -135,12 +135,7 @@ export class SyncManager {
         }
       }
       if (!rawTaxGroups || rawTaxGroups.length === 0) {
-        rawTaxGroups = [
-          { code: 'phan_phoi', name: 'Phân phối, cung cấp hàng hóa', vat_rate: 1.0, pit_rate: 0.5 },
-          { code: 'dich_vu', name: 'Dịch vụ, xây dựng không bao thầu nguyên vật liệu', vat_rate: 5.0, pit_rate: 2.0 },
-          { code: 'san_xuat', name: 'Sản xuất, vận tải, dịch vụ có gắn với hàng hóa, xây dựng có bao thầu nguyên vật liệu', vat_rate: 3.0, pit_rate: 1.5 },
-          { code: 'khac', name: 'Hoạt động kinh doanh khác', vat_rate: 2.0, pit_rate: 1.0 }
-        ];
+        rawTaxGroups = SYSTEM_TAX_GROUP_FALLBACK;
       }
 
       // Bản đồ hóa các active order theo order.id và resource_id để tra cứu chính xác
