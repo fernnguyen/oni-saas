@@ -585,6 +585,8 @@ export async function settlePaymentRequestTx(
   const payIdBase = `PAY-${transfer.receiptId.replace(/[^A-Za-z0-9]/g, '').slice(-24)}`
   const note = `${transfer.source === 'sepay' ? 'SePay' : transfer.source === 'iphone' ? 'iPhone' : 'Thủ công'} · QR ${req.code}${transfer.gateway ? ` · ${transfer.gateway}` : ''}${transfer.memo ? ` · ${transfer.memo}` : ''}`
 
+  // Part of an order payment that cleared the customer's credit on that order (cash book: debt collection)
+  let orderDebtCollected = 0
   if (req.kind === 'order') {
     const [o] = await tx.query(`SELECT * FROM orders WHERE id = $1 AND tenant_id = $2 AND branch_id = $3 FOR UPDATE`, [req.order_id, tenantId, shopId])
     if (!o) throw new PaymentRequestError(404, `Đơn ${req.order_no} không còn tồn tại`)
@@ -606,11 +608,15 @@ export async function settlePaymentRequestTx(
       const toDebt = Math.max(0, applied - pendingTransfer)
       const newOrderDebt = debtNow - toDebt
       const statusAfter = orderFullyPaid && ['pending', 'in_progress', 'checking_out', ''].includes(String(o.status || '')) ? 'completed' : o.status
+      // Same as collecting debt by order in the cash book: once the debt is cleared the order shows how it was paid
+      const pmBefore = String(o.payment_method || '')
+      const pmAfter = toDebt > 0 && newOrderDebt <= 0 && (pmBefore === 'debt' || pmBefore.startsWith('debt-')) ? 'bank_transfer' : o.payment_method
+      if (customerId) orderDebtCollected = toDebt
       await tx.query(
-        `UPDATE orders SET paid_amount = $1, debt_amount = $2, status = $3, updated_at = $4::timestamp WHERE id = $5 AND tenant_id = $6`,
-        [money(newPaid), money(newOrderDebt), statusAfter, paidAt, o.id, tenantId],
+        `UPDATE orders SET paid_amount = $1, debt_amount = $2, status = $3, payment_method = $4, updated_at = $5::timestamp WHERE id = $6 AND tenant_id = $7`,
+        [money(newPaid), money(newOrderDebt), statusAfter, pmAfter, paidAt, o.id, tenantId],
       )
-      effects.orders.push({ id: o.id, paid: applied, debt: toDebt, status_before: o.status ?? null, status_after: statusAfter ?? null, pm_before: o.payment_method ?? null, pm_after: o.payment_method ?? null })
+      effects.orders.push({ id: o.id, paid: applied, debt: toDebt, status_before: o.status ?? null, status_after: statusAfter ?? null, pm_before: o.payment_method ?? null, pm_after: pmAfter ?? null })
       if (toDebt > 0 && customerId) {
         const info = await customerDebt(tx, shopId, customerId)
         if (info) {
@@ -708,7 +714,17 @@ export async function settlePaymentRequestTx(
     )
   }
   const who = req.customer_name || order?.customer_name || 'Khách lẻ'
-  if (applied > 0) {
+  if (req.kind === 'order' && orderDebtCollected > 0 && customerId) {
+    // Debt on this very order: recorded like "Gạch nợ theo đơn" so it shows in the customer's debt history
+    const salesPart = applied - orderDebtCollected
+    if (salesPart > 0) {
+      await cashbookRow('', salesPart, 'sales', String(order?.id), who, `Thanh toán đơn ${req.order_no} qua ${note}`,
+        balanceAfter - excess - orderDebtCollected)
+    }
+    await cashbookRow('-D', orderDebtCollected, 'debt_collection', customerId, who,
+      `Gạch nợ đơn ${req.order_no} (${orderDebtCollected.toLocaleString('vi-VN')}đ) của khách hàng ${who} qua ${note}`,
+      balanceAfter - excess)
+  } else if (applied > 0) {
     await cashbookRow('', applied, req.kind === 'order' ? 'sales' : 'debt_collection',
       req.kind === 'order' ? String(order?.id) : String(req.customer_id), who,
       req.kind === 'order' ? `Thanh toán đơn ${req.order_no} qua ${note}` : `Thu nợ khách ${who} qua ${note}`,

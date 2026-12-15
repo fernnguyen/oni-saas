@@ -6,7 +6,7 @@ import type { Pool as PgPool } from 'pg'
 
 import { PostgresConnector } from '../../packages/adapters/src/postgresAdapter'
 import {
-  cancelPaymentRequest, createPaymentRequest, findOrderRequestByRefsTx, getPaymentRequest, getPublicPaymentRequest, INVOICE_TTL_HOURS, settlePaymentRequestTx,
+  cancelPaymentRequest, createPaymentRequest, findOrderRequestByRefsTx, reversePaymentReceiptTx, getPaymentRequest, getPublicPaymentRequest, INVOICE_TTL_HOURS, settlePaymentRequestTx,
 } from '../../apps/web/lib/server/paymentRequests/service'
 import { extractOrderRefs } from '../../apps/web/lib/server/paymentRequests/codes'
 
@@ -229,4 +229,33 @@ test('an invoice QR lives 30 days; re-printing extends a live POS QR instead of 
   const printed = await createPaymentRequest(connector, { shopId: BRANCH, kind: 'order', orderId: 'PO-TTL', ttlHours: INVOICE_TTL_HOURS })
   assert.equal(printed.request.id, pos.request.id)
   assert.ok(hours(printed.request.expires_at) > 24 * 29, 'invoice QR: about a month')
+})
+
+test('a customer with many unpaid orders pays one invoice by its number: only that order is cleared, booked as debt collection', { skip }, async () => {
+  await seedCustomer('KH-MANY', 300000)
+  await seedOrder('ORD-MANY-0001', { total: 100000, paid: 0, debt: 100000, customer: 'KH-MANY', status: 'completed', created: '2026-11-01 09:00:00' })
+  await seedOrder('ORD-MANY-0002', { total: 120000, paid: 0, debt: 120000, customer: 'KH-MANY', status: 'completed', created: '2026-11-05 09:00:00' })
+  await seedOrder('ORD-MANY-0003', { total: 80000, paid: 0, debt: 80000, customer: 'KH-MANY', status: 'completed', created: '2026-11-09 09:00:00' })
+
+  // The invoice of the newest order is paid: FIFO must not move the money to the oldest one
+  const m = await connector.withTransaction((tx) => findOrderRequestByRefsTx(tx, BRANCH, extractOrderRefs('ORDMANY0003 chuyen khoan'), {}))
+  assert.ok(m.kind === 'request')
+  if (m.kind !== 'request') return
+  const r = await settle(m.request.code, 80000, 'R-MANY-1')
+  assert.equal(r.kind, 'posted')
+  const [o1, o2, o3] = [await order('ORD-MANY-0001'), await order('ORD-MANY-0002'), await order('ORD-MANY-0003')]
+  assert.deepEqual([num(o1.debt_amount), num(o2.debt_amount), num(o3.debt_amount)], [100000, 120000, 0])
+  assert.equal(o3.payment_method, 'bank_transfer', 'cleared debt order shows how it was paid')
+  const c = await customer('KH-MANY')
+  assert.deepEqual([c.debt, c.statsDebt], [220000, 220000])
+  const [cb] = await q(`SELECT category, reference_id, note FROM cashbook WHERE tenant_id = $1 AND id LIKE 'CB-%' AND note LIKE '%ORD-MANY-0003%' AND type = 'receipt'`, [TENANT])
+  assert.deepEqual([cb.category, cb.reference_id], ['debt_collection', 'KH-MANY'])
+  assert.match(cb.note, /^Gạch nợ đơn ORD-MANY-0003 \(80\.000đ\) của khách hàng/)
+
+  // Undo puts the order, its payment method and the customer debt back
+  if (r.kind !== 'posted') return
+  await connector.withTransaction((tx) => reversePaymentReceiptTx(tx, { shopId: BRANCH, receiptId: 'R-MANY-1', by: 'u' }))
+  const back = await order('ORD-MANY-0003')
+  assert.deepEqual([num(back.debt_amount), back.payment_method], [80000, 'debt'])
+  assert.equal((await customer('KH-MANY')).debt, 300000)
 })
