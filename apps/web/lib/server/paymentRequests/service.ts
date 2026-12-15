@@ -278,6 +278,16 @@ export async function findOrderRequestByRefsTx(
       [tenantId, shopId, normalized],
     )
   }
+  const localSuffixes = normalized.filter((r) => /^LORD[0-9A-F]{8}$/.test(r)).map((r) => r.slice(4))
+  if (!orders.length && localSuffixes.length) {
+    orders = await tx.query(
+      `SELECT id, order_no, total_amount, paid_amount FROM orders
+        WHERE tenant_id = $1 AND branch_id = $2 ${notVoid}
+          AND COALESCE(reference_no, '') <> '' AND upper(right(reference_no, 8)) = ANY($3::varchar[])
+          AND created_at > now() - interval '120 days'`,
+      [tenantId, shopId, localSuffixes],
+    )
+  }
   if (!orders.length) return { kind: 'none' }
   if (orders.length > 1) return { kind: 'ambiguous', orderNos: orders.map((o: any) => o.order_no || o.id) }
   const order = orders[0]

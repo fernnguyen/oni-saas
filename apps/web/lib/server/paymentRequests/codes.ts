@@ -55,9 +55,15 @@ export function normalizeOrderRef(orderNo: string): string {
  * groups is a candidate ("ORD-E007393D-10223-CHUYEN" → ORDE007393D, ORDE007393D10223, …). The database
  * decides which one is a real order.
  */
+// Bill printed before the order reached the server: LORD-<last 8 hex of the POS id>, kept on the
+// server order as reference_no
+const LOCAL_REF_RE = /(?<![A-Z0-9])LORD[-_ ]?([0-9A-F]{8})(?![0-9A-F])/g
+
 export function extractOrderRefs(content: string): string[] {
-  const text = String(content || '').toUpperCase()
   const found = new Set<string>()
+  let text = String(content || '').toUpperCase()
+  for (const m of text.matchAll(LOCAL_REF_RE)) found.add('LORD' + m[1])
+  text = text.replace(LOCAL_REF_RE, ' ') // so "ORD-…" is not read inside "LORD-…"
   for (const m of text.matchAll(ORDER_REF_RE)) {
     if (m[3]) { found.add(m[3] + m[4]); continue }
     let body = ''

@@ -304,6 +304,8 @@ export function CheckoutModal({
   const [qrPhoneSignals, setQrPhoneSignals] = useState<BankSignalDTO[]>([])
   const [confirmingSignal, setConfirmingSignal] = useState<string | null>(null)
   const qrRequestRef = useRef<PaymentRequestDTO | null>(null)
+  // POS id chosen when a provisional bill is printed for a new cart; reused by the checkout that follows
+  const provisionalLocalIdRef = useRef<string | null>(null)
   qrRequestRef.current = qrRequest
   const transferContent = qrRequest ? transferContentOf(qrRequest) : waitingOrderNo
 
@@ -1468,7 +1470,10 @@ export function CheckoutModal({
     if (computedItems.length === 0) return
 
     const now = new Date().toISOString()
-    const tempOrderId = existingOrder?.local_id || crypto.randomUUID()
+    // A new cart has no POS id yet: pick it now and keep it for the checkout, so the QR on the
+    // provisional bill (LORD-<id>) names the order that will really be created
+    if (!existingOrder?.local_id && !provisionalLocalIdRef.current) provisionalLocalIdRef.current = crypto.randomUUID()
+    const tempOrderId = existingOrder?.local_id || provisionalLocalIdRef.current!
     const tempMetadata = {
       ...metadata,
       check_out: localCheckoutTime || customCheckoutTime || now,
@@ -1493,7 +1498,7 @@ export function CheckoutModal({
       await printBill({
         order: {
           local_id: tempOrderId,
-          order_no: existingOrder?.order_no || `HD-${tempOrderId.slice(-6).toUpperCase()}`,
+          order_no: existingOrder?.order_no || undefined,
           customer_name: localCustomer?.name,
           subtotal: computedSubtotal,
           discount_amount: localDiscount + tierDiscountAmount,
@@ -1837,7 +1842,8 @@ export function CheckoutModal({
 
       const actualPaid = Math.max(0, finalTotal - debtAmount)
 
-      const local_id = existingOrder ? existingOrder.local_id : crypto.randomUUID()
+      const local_id = existingOrder ? existingOrder.local_id : (provisionalLocalIdRef.current || crypto.randomUUID())
+      provisionalLocalIdRef.current = null // one order per provisional id
       const now = new Date().toISOString()
 
       const orderItems: LocalOrderItem[] = computedItems.map((item) => {

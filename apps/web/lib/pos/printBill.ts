@@ -152,11 +152,12 @@ export async function printBill({
   // QR to pay what the order still owes. Invoices travel with the goods (delivery, debt), so the QR
   // carries the order number as transfer content: SePay and the owner's iPhone match on it and post the
   // money to the order. A fully paid order prints no QR, so nobody pays twice.
-  const bankTransferPayment = (payments || []).find((p) => p.method === 'bank_transfer')
+  // Method values carry the branch ("debt-<branchId>", "bank_transfer-<branchId>"): compare normalised codes
+  const bankTransferPayment = (payments || []).find((p) => normalizePaymentMethod(String(p.method || '')) === 'bank_transfer')
   const status = String((order as any).status || '').toLowerCase()
   const serverDebt = (order as any).debt_amount
   const debtFromPayments = (payments || [])
-    .filter((p) => p.method === 'debt')
+    .filter((p) => normalizePaymentMethod(String(p.method || '')) === 'debt')
     .reduce((sum, p) => sum + Math.max(0, Number(p.amount) || 0), 0)
   const owed = serverDebt !== undefined && serverDebt !== null && String(serverDebt) !== ''
     ? Math.max(0, Number(serverDebt) || 0, debtFromPayments)
@@ -168,7 +169,9 @@ export async function printBill({
   if (isTemporaryReceipt) qrAmount = Math.max(0, total - depositForQr)
   else if (owed > 0) qrAmount = owed
   else if (transferPending) qrAmount = Number(bankTransferPayment?.amount || 0) || total
-  const transferContent = orderNo || shortId
+  // Not synced yet: LORD-<last 8 of the POS id>. The server keeps that id (orders.reference_no), so
+  // SePay / the iPhone find the order once it is synced.
+  const transferContent = orderNo || (shortId ? `LORD-${shortId}` : '')
 
   let activeBankCode = ''
   let activeBankAccountNumber = ''
@@ -213,7 +216,7 @@ export async function printBill({
           <p>${isBilingual ? 'Số tiền / Amount' : 'Số tiền'}: <b>${fmtVND(qrAmount)}</b>${!isTemporaryReceipt && owed > 0 ? (isBilingual ? ' (còn nợ lúc in / due at print time)' : ' (còn nợ lúc in)') : ''}</p>
         </div>`
 
-  if (qrAmount > 0 && activeBankCode && activeBankAccountNumber && activeQrTemplate) {
+  if (qrAmount > 0 && transferContent && activeBankCode && activeBankAccountNumber && activeQrTemplate) {
     const qrUrl = `https://img.vietqr.io/image/${activeBankCode}-${activeBankAccountNumber}-${activeQrTemplate}.png?amount=${qrAmount}&addInfo=${encodeURIComponent(transferContent)}&accountName=${encodeURIComponent(activeBankAccountName)}`
     
     if (activeQrTemplate === 'qr_only') {

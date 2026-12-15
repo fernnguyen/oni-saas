@@ -214,6 +214,14 @@ test('order number in the transfer: opens the order QR when none is live, settle
   assert.ok(pos.kind === 'request' && pos.orderNo === 'ORD-E007393D-10223' && num(pos.request.amount) === 68000)
   assert.equal(pos.kind === 'request' && pos.request.order_no, 'ORD-E007393D-10223', 'the QR is paid with the number as the shop knows it')
 
+  // A bill printed before the order synced says LORD-<last 8 of the POS id>; the synced order keeps that id
+  await q(`INSERT INTO orders (id, order_no, reference_no, tenant_id, branch_id, status, total_amount, paid_amount, debt_amount, customer_id, customer_name, created_at)
+           VALUES ('ORD-E007393D-10300', NULL, '5b1d2c3e-7a8b-4c9d-8e1f-a2b307c5f9f9', $1, $2, 'completed', '10000', '0', '10000', 'C-DEFAULT-RETAIL', 'Khách lẻ', now())`, [TENANT, BRANCH])
+  assert.deepEqual(extractOrderRefs('NGUYEN VAN A chuyen khoan LORD-07C5F9F9'), ['LORD07C5F9F9'], 'not read as ORD-07C5F9F9')
+  const local = await byContent('MBVCB.2.LORD07C5F9F9.CT tu 0123', {})
+  assert.ok(local.kind === 'request' && local.orderNo === 'ORD-E007393D-10300' && num(local.request.amount) === 10000)
+  assert.equal((await byContent('LORD-0000ABCD', {})).kind, 'none')
+
   // Another branch's order is invisible; two orders in one content need a person
   assert.equal((await connector.withTransaction((tx) => findOrderRequestByRefsTx(tx, 'other-branch', ['ORD1780000000001'], {}))).kind, 'none')
   await seedOrder('ORD-1780000000002', { total: 10000, paid: 0 })
