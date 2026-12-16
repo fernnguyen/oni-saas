@@ -23,6 +23,7 @@ import {
   GOOGLE_WEB_CLIENT_ID,
 } from '../../lib/auth/socialAuth';
 import { signInWithPasswordIdentifier, PasswordSignInError } from '../../lib/auth/passwordAuth';
+import { routeAfterSignIn, sessionNeedsMfa, TWO_FACTOR_ROUTE } from '../../lib/auth/mfa';
 WebBrowser.maybeCompleteAuthSession();
 
 
@@ -264,7 +265,7 @@ export default function LoginScreen() {
      // Social login không cần tenant code thủ công
      // → Điều hướng đến select-branch, API /api/tenants/me sẽ tự resolve tenant
      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-     router.push('/(auth)/select-branch');
+     await routeAfterSignIn(router, 'push');
    } catch (err: any) {
      if (attemptId !== socialAuthAttemptRef.current) return;
      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
@@ -359,6 +360,12 @@ export default function LoginScreen() {
 
  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
  setIsLoading(false);
+
+ // Tài khoản bật 2FA: nhập mã trước, chưa đề xuất sinh trắc học với phiên chưa xác thực đủ.
+ if (await sessionNeedsMfa()) {
+   router.replace(TWO_FACTOR_ROUTE);
+   return;
+ }
 
  // Đề xuất sinh trắc học nếu khả dụng
  const didOffer = await checkAndOfferBiometrics(trimmedTenant, identifier);
@@ -508,7 +515,7 @@ export default function LoginScreen() {
 
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         setIsLoading(false);
-        router.push('/(auth)/select-branch');
+        await routeAfterSignIn(router, 'push');
       } else {
         setIsLoading(false);
         if (result.error !== 'user_cancel') {

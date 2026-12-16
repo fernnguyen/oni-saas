@@ -3,6 +3,7 @@ import {ActivityIndicator, View} from 'react-native';
 import {useRouter} from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {supabase} from '../lib/supabase';
+import {sessionNeedsMfa, TWO_FACTOR_ROUTE} from '../lib/auth/mfa';
 
 export default function IndexPage() {
   const router = useRouter();
@@ -12,7 +13,10 @@ export default function IndexPage() {
     const checkSession = async () => {
       try {
         const {data: {session}} = await supabase.auth.getSession();
-        if (session) {
+        if (session && (await sessionNeedsMfa())) {
+          // Phiên chưa qua xác thực 2 lớp (ví dụ app bị tắt giữa chừng) → nhập mã trước
+          router.replace(TWO_FACTOR_ROUTE);
+        } else if (session) {
           // Kiểm tra xem đã có chi nhánh active được chọn trước đó chưa
           const activeShopId = await AsyncStorage.getItem('active_shop_id');
           if (activeShopId) {
