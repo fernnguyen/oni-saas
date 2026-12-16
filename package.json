@@ -38,6 +38,7 @@
     "release:web": "tsx scripts/release-web.ts",
     "test:sepay": "TZ=Asia/Ho_Chi_Minh TSX_TSCONFIG_PATH=apps/web/tsconfig.json node --import tsx --test --test-force-exit tests/sepay/*.test.ts",
     "test:payment-requests": "TZ=Asia/Ho_Chi_Minh TSX_TSCONFIG_PATH=apps/web/tsconfig.json node --import tsx --test --test-force-exit tests/payment-requests/*.test.ts",
+    "test:auth": "TZ=Asia/Ho_Chi_Minh TSX_TSCONFIG_PATH=apps/web/tsconfig.json node --import tsx --test --test-force-exit tests/auth/*.test.ts",
     "test:bank-notify": "TZ=Asia/Ho_Chi_Minh TSX_TSCONFIG_PATH=apps/web/tsconfig.json node --import tsx --test --test-force-exit tests/bank-notify/*.test.ts"
   },
   "devDependencies": {

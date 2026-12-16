@@ -22,7 +22,7 @@ import {
   GOOGLE_ANDROID_CLIENT_ID,
   GOOGLE_WEB_CLIENT_ID,
 } from '../../lib/auth/socialAuth';
-import { isValidVNPhone, toVNPhone84, toVNPhonePlus84, formatPhoneAsEmail } from '../../lib/utils/phone';
+import { signInWithPasswordIdentifier, PasswordSignInError } from '../../lib/auth/passwordAuth';
 WebBrowser.maybeCompleteAuthSession();
 
 
@@ -339,57 +339,23 @@ export default function LoginScreen() {
  await AsyncStorage.setItem('auth_login_type', 'password');
  setIsTenantCodeSaved(true);
 
- const isEmail = identifier.includes('@');
- const isPhone = !isEmail && isValidVNPhone(identifier);
-
- const attempts: Array<{ email: string } | { phone: string }> = [];
-
- if (isPhone) {
-   const phonePlus84 = toVNPhonePlus84(identifier);
-   const phone84 = toVNPhone84(identifier);
-   
-   if (phonePlus84) attempts.push({ phone: phonePlus84 });
-   if (phone84 && phone84 !== phonePlus84) attempts.push({ phone: phone84 });
-   
-   if (phone84) {
-     attempts.push({ email: `zalo_${phone84}@oni.vn` });
-   }
-   attempts.push({ email: formatPhoneAsEmail(identifier) });
- } else if (isEmail) {
-   attempts.push({ email: identifier });
- } else {
-   // Plain username
-   attempts.push({ email: `${identifier}@${trimmedTenant}.oni.vn` });
+ let signedIn;
+ try {
+   signedIn = await signInWithPasswordIdentifier({ identifier, password, tenantCode: trimmedTenant });
+ } catch (signInError: any) {
+   Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+   const isCredentialError = signInError instanceof PasswordSignInError && signInError.code === 'INVALID_CREDENTIALS';
+   Alert.alert(
+     isCredentialError ? 'Đăng nhập thất bại' : 'Không thể đăng nhập',
+     isCredentialError ? 'Sai thông tin tài khoản hoặc mật khẩu.' : (signInError?.message || 'Vui lòng thử lại.'),
+   );
+   setIsLoading(false);
+   return;
  }
 
- let signInError = null;
- let signInData = null;
-
- for (const attempt of attempts) {
-   const { data: resData, error } = await supabase.auth.signInWithPassword({
-     ...attempt,
-     password: password,
-   } as any);
-
-   if (!error) {
-     signInError = null;
-     signInData = resData;
-     break;
-   }
-   signInError = error;
- }
-
- if (signInError) {
- Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
- Alert.alert('Đăng nhập thất bại', 'Sai thông tin tài khoản hoặc mật khẩu.');
- setIsLoading(false);
- return;
-}
-
- if (signInData?.user) {
-    const fullName = signInData.user.user_metadata?.full_name || signInData.user.user_metadata?.name || identifier.split('@')[0];
-    await AsyncStorage.setItem('user_name', fullName);
-  }
+ const signedInMeta = signedIn.user.user_metadata ?? {};
+ const fullName = signedIn.displayName || signedInMeta.full_name || signedInMeta.name || identifier.split('@')[0];
+ await AsyncStorage.setItem('user_name', fullName);
 
  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
  setIsLoading(false);
