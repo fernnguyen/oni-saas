@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireShopAccess } from '@/lib/server/shopAccess'
-import { createPaymentRequest, listPaymentRequests } from '@/lib/server/paymentRequests/service'
+import { createPaymentRequest, listPaymentRequests, INVOICE_TTL_HOURS } from '@/lib/server/paymentRequests/service'
 import { handleApiError } from '../../_helpers'
 import { canCollectDebt, paymentRequestErrorResponse } from './_shared'
 
@@ -13,6 +13,8 @@ const createSchema = z.object({
   amount: z.number().positive().max(10_000_000_000).optional(),
   fund_id: z.string().min(1).max(255).optional(),
   note: z.string().max(500).optional(),
+  /** A QR sent to the customer (link / picture) stays valid longer than one shown at the counter */
+  share: z.boolean().optional(),
 })
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ shopId: string }> }) {
@@ -48,6 +50,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ sho
       amount: body.amount,
       fundId: body.fund_id,
       note: body.note,
+      ttlHours: body.share ? INVOICE_TTL_HOURS : undefined,
       createdBy: userId,
     })
     return NextResponse.json(result, { status: result.reused ? 200 : 201 })

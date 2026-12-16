@@ -34,7 +34,7 @@ export interface FundDTO {
 
 export async function createPaymentRequest(
   shopId: string,
-  body: { kind: 'order' | 'debt'; order_id?: string; customer_id?: string; amount?: number; fund_id?: string },
+  body: { kind: 'order' | 'debt'; order_id?: string; customer_id?: string; amount?: number; fund_id?: string; share?: boolean },
 ): Promise<{ request: PaymentRequestDTO; fund: FundDTO | null; reused: boolean }> {
   const res = await fetch(`/api/shops/${shopId}/payment-requests`, {
     method: 'POST',
