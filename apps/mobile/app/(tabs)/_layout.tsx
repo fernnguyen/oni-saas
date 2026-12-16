@@ -6,8 +6,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {NotificationProvider} from '../../lib/notifications/NotificationContext';
 import {usePermissions} from '../../lib/auth/PermissionsContext';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {useMfaGate} from '../../lib/auth/mfa';
 
 export default function TabLayout() {
+  // Chốt chặn: phiên chưa qua xác thực 2 lớp không được vào các tab.
+  const mfaPassed = useMfaGate();
+  if (!mfaPassed) return null;
   return (
     <NotificationProvider>
       <TabLayoutContent />

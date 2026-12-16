@@ -6,6 +6,7 @@ export default function AuthLayout() {
  <Stack.Screen name="login" />
  <Stack.Screen name="select-branch" />
  <Stack.Screen name="create-store" />
+ <Stack.Screen name="two-factor" options={{gestureEnabled: false}} />
  </Stack>
  );
 }

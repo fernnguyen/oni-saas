@@ -2,19 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSupabaseServerClient } from '../../../../lib/server/supabaseServer';
 import { getSupabaseAdminClient } from '../../../../lib/server/supabaseAdmin';
-import { buildFakeEmail } from '../../../../lib/server/tenantUsers';
+import { resolveSignInAttempts } from '../../../../lib/server/loginIdentifier';
 import { verifyTurnstileToken } from '../../../../lib/server/turnstile';
-import {
-  formatPhoneAsEmail,
-  isValidVNPhone,
-  normalizeVNPhone,
-  toVNPhone84,
-  toVNPhonePlus84,
-} from '../../../../lib/utils/phone';
 
 // Blocks fake-email registration from the public domain
 const ONI_EMAIL_PATTERN = /^[^@]+@[^.]+\..+$/;
 const ONI_FAKE_EMAIL_PATTERN = /^[^@]+@[^.]+\.oni\.vn$/;
+// Strip port (localhost:3000 → localhost), same as buildFakeEmail in tenantUsers
+const ONI_DOMAIN = (process.env.NEXT_PUBLIC_ROOT_DOMAIN ?? 'oni.vn').replace(/:\d+$/, '');
 
 const schema = z.object({
   // 'identifier' is either a plain username, a full email address, or a phone number
@@ -44,65 +39,27 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  const isEmail = identifier.includes('@');
-  const isPhone = !isEmail && isValidVNPhone(identifier);
-
-  let email: string | undefined;
-  let phonePlus84: string | null = null;
-  let phone84: string | null = null;
-
-  if (isEmail) {
-    email = identifier;
-  } else if (isPhone) {
-    const normalizedPhone = normalizeVNPhone(identifier);
-    phonePlus84 = normalizedPhone ? toVNPhonePlus84(normalizedPhone) : null;
-    phone84 = normalizedPhone ? toVNPhone84(normalizedPhone) : null;
-  } else {
-    // Plain username — must have tenant context
-    if (!tenant_slug) {
-      return NextResponse.json(
-        {
-          message:
-            'Vui lòng đăng nhập từ địa chỉ workspace của bạn (ví dụ: workspace.oni.vn) hoặc nhập email/số điện thoại.',
-        },
-        { status: 400 },
-      );
-    }
-    email = buildFakeEmail(identifier, tenant_slug);
+  const admin = getSupabaseAdminClient();
+  const resolved = await resolveSignInAttempts(identifier, {
+    tenantSlug: tenant_slug,
+    domain: ONI_DOMAIN,
+    lookupPhone: async (phone) => {
+      const { data, error } = await admin.rpc('get_user_by_phone', { p_phone: phone });
+      return error || !data ? null : (data as { email?: string | null; phone?: string | null });
+    },
+  });
+  if (!resolved.ok) {
+    return NextResponse.json(
+      {
+        message:
+          resolved.reason === 'tenant_required'
+            ? 'Vui lòng đăng nhập từ địa chỉ workspace của bạn (ví dụ: workspace.oni.vn) hoặc nhập email/số điện thoại.'
+            : 'Dữ liệu không hợp lệ',
+      },
+      { status: 400 },
+    );
   }
-
-  const attempts: Array<{ email: string } | { phone: string }> = [];
-
-  if (isPhone) {
-    if (phonePlus84) attempts.push({ phone: phonePlus84 });
-    if (phone84 && phone84 !== phonePlus84) attempts.push({ phone: phone84 });
-
-    // Legacy fallback: older phone-like accounts were represented by an email.
-    const admin = getSupabaseAdminClient();
-    let foundEmail: string | undefined;
-
-    if (phonePlus84) {
-      const { data: userData, error: rpcError } = await admin.rpc('get_user_by_phone', { p_phone: phonePlus84 });
-      if (!rpcError && userData?.email) {
-        foundEmail = userData.email;
-      }
-    }
-
-    if (!foundEmail && phone84) {
-      const { data: userData2, error: rpcError2 } = await admin.rpc('get_user_by_phone', { p_phone: phone84 });
-      if (!rpcError2 && userData2?.email) {
-        foundEmail = userData2.email;
-      }
-    }
-
-    if (!foundEmail && phone84) {
-      foundEmail = `zalo_${phone84}@oni.vn`;
-    }
-
-    attempts.push({ email: foundEmail ?? formatPhoneAsEmail(identifier) });
-  } else if (email) {
-    attempts.push({ email });
-  }
+  const attempts = resolved.attempts;
 
   let signInError: { message: string } | null = null;
   for (const attempt of attempts) {

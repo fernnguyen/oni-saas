@@ -9,6 +9,7 @@ import {SyncManager} from '../../lib/sync/SyncManager';
 import {db, switchDatabaseScope} from '../../lib/db/client';
 import * as schema from '../../lib/db/schema';
 import {supabase} from '../../lib/supabase';
+import {sessionNeedsMfa, TWO_FACTOR_ROUTE} from '../../lib/auth/mfa';
 import {eq} from 'drizzle-orm';
 
 interface Branch {
@@ -144,6 +145,11 @@ export default function SelectBranchScreen() {
     AsyncStorage.removeItem('active_shop_id').catch(() => {});
 
     const fetchBranches = async () => {
+      // Chốt chặn: phiên chưa qua xác thực 2 lớp thì không tải dữ liệu cửa hàng.
+      if (await sessionNeedsMfa()) {
+        router.replace(TWO_FACTOR_ROUTE);
+        return;
+      }
       try {
         setIsLoading(true);
         setIsOffline(false);

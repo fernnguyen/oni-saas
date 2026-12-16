@@ -14,6 +14,7 @@ import { View, ActivityIndicator, Text, TouchableOpacity } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { exchangeZaloCodeForSession } from '../lib/auth/socialAuth';
+import { routeAfterSignIn } from '../lib/auth/mfa';
 
 export default function ZaloOAuthCallback() {
   const router = useRouter();
@@ -59,8 +60,8 @@ export default function ZaloOAuthCallback() {
         await AsyncStorage.setItem('user_name', result.fullName);
       }
 
-      // Thành công → điều hướng đến chọn chi nhánh
-      router.replace('/(auth)/select-branch');
+      // Thành công → chọn chi nhánh (qua bước 2FA nếu tài khoản có bật)
+      await routeAfterSignIn(router, 'replace');
     } catch (err: any) {
       console.error('[ZaloOAuthCallback] Lỗi:', err);
       setErrorMsg(err?.message ?? 'Đã xảy ra lỗi không xác định.');
