@@ -7,7 +7,7 @@ import { SlideOver } from './SlideOver'
 import { NumberInput } from './NumberInput'
 import { ConfirmDialog } from './ConfirmDialog'
 import { CopyableId } from './CopyableId'
-import { PaymentQrShare } from './PaymentQrShare'
+import { PaymentQrShare, useAutoClearStatus, clearsAutomatically } from './PaymentQrShare'
 import { BANKS } from '@/lib/constants/banks'
 import { Coins, Check, X, Clock, CheckCircle2, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react'
 
@@ -169,6 +169,7 @@ export function DebtCollectionSlideOver({
   const [hasAutoSelected, setHasAutoSelected] = useState(false)
 
   const customerId = entity?.customer_id || entity?.id || ''
+  const { data: autoClear } = useAutoClearStatus(open && entityType === 'customer' ? shopId : '')
 
   // Fetch unpaid orders for this customer
   const { data: debtOrdersData, isLoading: ordersLoading, isFetching: ordersFetching, refetch: refetchOrders } = useQuery({
@@ -659,9 +660,9 @@ export function DebtCollectionSlideOver({
               return (
                 <div className="space-y-1.5">
                   <p className="text-xs text-slate-500">
-                    {oneOrder
-                      ? 'Khách chưa trả ngay? Gửi QR của đơn này, khách chuyển khoản thì ONI tự gạch nợ đúng đơn.'
-                      : 'Khách chưa trả ngay? Gửi QR thu nợ, khách chuyển khoản thì ONI tự gạch nợ các đơn cũ nhất trước.'}
+                    {clearsAutomatically(autoClear, amountToCollect)
+                      ? 'Khách chưa trả ngay? Gửi QR công nợ, sau khi khách chuyển khoản, ONI sẽ tự gạch nợ tương ứng.'
+                      : 'Khách chưa trả ngay? Gửi QR công nợ để khách chuyển khoản.'}
                   </p>
                   <PaymentQrShare
                     shopId={shopId}

@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Copy, Image as ImageIcon, Link2, QrCode, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Image as ImageIcon, Link2, QrCode, X } from 'lucide-react'
 import { VietQRPreview } from './VietQRPreview'
 import { BANKS } from '@/lib/constants/banks'
 import {
@@ -22,6 +23,62 @@ interface Props {
   /** Called whenever money comes in on this QR (fully paid or not) */
   onPaid?: (r: PaymentRequestDTO) => void
   className?: string
+}
+
+export interface AutoClearStatus {
+  mode: 'sepay' | 'iphone' | 'none'
+  auto: boolean
+  auto_max_amount: number | null
+  devices: number
+}
+
+/** Whether this branch posts QR transfers by itself (SePay, or iPhone with auto-post on) */
+export function useAutoClearStatus(shopId: string) {
+  return useQuery({
+    queryKey: ['auto-clear-status', shopId],
+    queryFn: async (): Promise<AutoClearStatus | null> => {
+      const res = await fetch(`/api/shops/${shopId}/payment-requests/auto-status`)
+      if (!res.ok) return null
+      return (await res.json()).data
+    },
+    staleTime: 60_000,
+    enabled: !!shopId,
+  })
+}
+
+/** Will a transfer of this amount be posted with nobody confirming it? */
+export function clearsAutomatically(s: AutoClearStatus | null | undefined, amount: number): boolean {
+  if (!s) return false
+  if (s.mode === 'sepay') return true
+  return s.mode === 'iphone' && s.auto && s.devices > 0 && (!s.auto_max_amount || amount <= s.auto_max_amount)
+}
+
+/** Plain explanation under the QR, so nobody assumes ONI clears the debt when it will not */
+export function AutoClearNotice({ status, amount }: { status: AutoClearStatus | null | undefined; amount: number }) {
+  if (!status) return null
+  if (clearsAutomatically(status, amount)) {
+    return (
+      <p className="text-[11px] text-emerald-700 flex items-start gap-1">
+        <CheckCircle2 className="w-3.5 h-3.5 mt-px shrink-0" />
+        Khách chuyển khoản đúng nội dung thì ONI tự gạch nợ, không cần bấm xác nhận.
+      </p>
+    )
+  }
+  let why = 'Chi nhánh chưa bật đối soát tự động (SePay hoặc iPhone).'
+  if (status.mode === 'iphone' && status.devices === 0) why = 'Chi nhánh dùng iPhone để đối soát nhưng chưa có iPhone nào đang kết nối.'
+  else if (status.mode === 'iphone' && !status.auto) why = 'Chi nhánh đang để duyệt tay thông báo chuyển khoản.'
+  else if (status.mode === 'iphone' && status.auto_max_amount && amount > status.auto_max_amount) {
+    why = `Số tiền vượt ngưỡng tự ghi sổ ${toVnd(status.auto_max_amount)}.`
+  }
+  const what = status.mode === 'iphone' && status.devices > 0
+    ? 'Khi tiền về, cần xác nhận ở Tài chính › Đối soát chuyển khoản.'
+    : 'ONI sẽ không tự gạch nợ: khi khách đã chuyển khoản, bạn cần bấm Xác nhận thu nợ. Bật trong Cài đặt › Đối soát tự động.'
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800 flex items-start gap-1.5">
+      <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
+      <span><b>{why}</b> {what}</span>
+    </div>
+  )
 }
 
 function vietQrUrl(fund: FundDTO, amount: number, content: string, ext: 'png' | 'svg' = 'png') {
@@ -93,6 +150,7 @@ export function PaymentQrShare({ shopId, kind, orderId, customerId, customerName
   const [copying, setCopying] = useState<'' | 'link' | 'image'>('')
   const [request, setRequest] = useState<PaymentRequestDTO | null>(null)
   const [fund, setFund] = useState<FundDTO | null>(null)
+  const { data: autoStatus } = useAutoClearStatus(shopId)
   const onPaidRef = useRef(onPaid)
   onPaidRef.current = onPaid
 
@@ -195,22 +253,25 @@ export function PaymentQrShare({ shopId, kind, orderId, customerId, customerName
 
   if (!request) {
     return (
+      <div className={`space-y-2 ${className}`}>
       <button
         type="button"
         onClick={handleCreate}
         disabled={creating || amount <= 0 || !fundId}
-        className={`w-full rounded-xl border border-primary/30 bg-white py-2.5 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer ${className}`}
+        className="w-full rounded-xl border border-primary/30 bg-white py-2.5 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
       >
         <QrCode className="w-4 h-4" />
         {creating ? 'Đang tạo QR…' : `Tạo QR ${toVnd(amount)} gửi khách`}
       </button>
+      <AutoClearNotice status={autoStatus} amount={amount} />
+      </div>
     )
   }
 
   if (request.status === 'paid') {
     return (
       <div className={`rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center text-sm font-semibold text-emerald-700 ${className}`}>
-        Khách đã chuyển đủ {toVnd(paid)}, ONI đã tự ghi sổ
+        Khách đã chuyển đủ {toVnd(paid)}, ONI đã ghi sổ
       </div>
     )
   }
@@ -244,10 +305,8 @@ export function PaymentQrShare({ shopId, kind, orderId, customerId, customerName
           <ImageIcon className="w-3.5 h-3.5" />{copying === 'image' ? 'Đang tạo ảnh…' : 'Sao chép ảnh QR'}
         </button>
       </div>
-      <p className="text-[11px] text-slate-500 flex items-start gap-1">
-        <Copy className="w-3 h-3 mt-0.5 shrink-0" />
-        Khách chuyển khoản đúng nội dung thì ONI tự gạch nợ, không cần bấm xác nhận. QR dùng được 30 ngày.
-      </p>
+      <AutoClearNotice status={autoStatus} amount={remaining} />
+      <p className="text-[11px] text-slate-500">QR dùng được 30 ngày; khách có thể chuyển nhiều lần với cùng nội dung.</p>
       <button type="button" onClick={handleCancel}
         className="w-full text-[11px] font-semibold text-red-600 hover:underline flex items-center justify-center gap-1 cursor-pointer">
         <X className="w-3 h-3" /> Huỷ QR này
