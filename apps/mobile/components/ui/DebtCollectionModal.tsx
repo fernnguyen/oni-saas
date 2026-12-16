@@ -8,6 +8,7 @@ import { eq } from 'drizzle-orm';
 import { formatCurrency, formatDateTime } from '../../lib/utils/format';
 import { getApiBaseUrl, getApiHeaders } from '../../lib/api/config';
 import { Dialog } from './Dialog';
+import { DebtQrModal } from '../pos/DebtQrModal';
 
 interface DebtOrder {
   id: string;
@@ -37,6 +38,7 @@ export function DebtCollectionModal({ visible, onClose, customer, onSuccess }: D
   const [showFundSelector, setShowFundSelector] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
+  const [showDebtQr, setShowDebtQr] = useState(false);
 
   useEffect(() => {
     if (visible && customer) {
@@ -164,6 +166,15 @@ export function DebtCollectionModal({ visible, onClose, customer, onSuccess }: D
 
   // Numeric amount
   const numericAmount = parseInt(amount.replace(/\D/g, ''), 10) || 0;
+
+  // QR thu nợ: bank fund picked in the form, else the server picks the shop's bank fund
+  const qrFundId = useMemo(() => {
+    const hasAccount = (f: any) => f && f.type === 'bank' && !!f.account_number;
+    const picked = funds.find(f => f.id === fundId);
+    if (hasAccount(picked)) return picked.id as string;
+    return (funds.find(hasAccount)?.id as string | undefined) || undefined;
+  }, [funds, fundId]);
+  const canShowDebtQr = numericAmount > 0 && !!customer?.id && customer.id !== 'C-DEFAULT-RETAIL';
 
   const handleToggleOrder = (orderId: string) => {
     setSelectedOrderIds(prev => 
@@ -423,6 +434,17 @@ export function DebtCollectionModal({ visible, onClose, customer, onSuccess }: D
             </View>
 
             <TouchableOpacity
+              onPress={() => setShowDebtQr(true)}
+              disabled={!canShowDebtQr || isSubmitting}
+              activeOpacity={0.8}
+              className="w-full py-3.5 mb-3 rounded-xl flex-row justify-center items-center bg-white border border-orange-300"
+              style={{ opacity: !canShowDebtQr || isSubmitting ? 0.5 : 1 }}
+            >
+              <Ionicons name="qr-code-outline" size={18} color="#fa5908" />
+              <Text className="font-bold text-sm ml-2" style={{ color: '#fa5908' }}>Gửi QR chuyển khoản cho khách</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
               onPress={handleSubmit}
               disabled={isSubmitting || numericAmount <= 0 || !fundId}
               className={`w-full py-4 rounded-xl flex-row justify-center items-center ${isSubmitting || numericAmount <= 0 || !fundId ? 'bg-orange-300' : 'bg-orange-500'}`}
@@ -470,6 +492,14 @@ export function DebtCollectionModal({ visible, onClose, customer, onSuccess }: D
               </View>
             </View>
           )}
+
+          <DebtQrModal
+            visible={showDebtQr}
+            onClose={() => setShowDebtQr(false)}
+            customer={customer}
+            amount={numericAmount}
+            fundId={qrFundId}
+          />
 
           <Dialog
             visible={showConfirmDialog}

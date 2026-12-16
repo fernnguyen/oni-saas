@@ -1,16 +1,17 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, Image, Modal, Pressable } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, TouchableOpacity, Image, Modal, Pressable, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Button } from '../ui/Button';
+import { QrShareActions } from './QrShareActions';
+import { cleanTransferContent, transferMessage, vietQrImageUrl, type QrPayload } from '../../lib/pos/paymentQr';
+
+// The QR waits this long for the server order number before falling back to the local one
+const SERVER_NO_WAIT_MS = 15000;
 
 interface QRTransferModalProps {
   visible: boolean;
   onClose: () => void;
-  qrPayload: {
-    amount: number;
-    orderNo: string;
-    fund_id: string;
-  } | null;
+  qrPayload: QrPayload | null;
   onConfirm: () => void;
   paymentFundsList: any[];
 }
@@ -19,31 +20,17 @@ export function formatCurrency(value: number): string {
   return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(value);
 }
 
-// Hàm chuẩn hóa mã ngân hàng theo đặc tả VietQR
-function getVietQRBankCode(bankName: string): string {
-  const name = bankName.toUpperCase().replace(/[\s-]/g, '');
-  if (name.includes('MBBANK') || name === 'MB') return 'MB';
-  if (name.includes('VIETCOMBANK') || name === 'VCB') return 'VCB';
-  if (name.includes('TECHCOMBANK') || name === 'TCB') return 'TCB';
-  if (name.includes('BIDV')) return 'BIDV';
-  if (name.includes('AGRIBANK') || name === 'VBA') return 'VBA';
-  if (name.includes('VIETINBANK') || name === 'CTG' || name === 'ICB') return 'ICB';
-  if (name.includes('ACB')) return 'ACB';
-  if (name.includes('VPBANK') || name === 'VPB') return 'VPB';
-  if (name.includes('TPBANK') || name === 'TPB') return 'TPB';
-  if (name.includes('SACOMBANK') || name === 'STB') return 'STB';
-  if (name.includes('HDBANK') || name === 'HDB') return 'HDB';
-  if (name.includes('VIB')) return 'VIB';
-  if (name.includes('SHB')) return 'SHB';
-  if (name.includes('MSB')) return 'MSB';
-  if (name.includes('OCB')) return 'OCB';
-  if (name.includes('LIENVIET') || name.includes('LPBANK') || name === 'LPB') return 'LPB';
-  if (name.includes('SEABANK') || name === 'SEAB') return 'SEAB';
-  if (name.includes('EXIMBANK') || name === 'EIB') return 'EIB';
-  return bankName; // Trả về mặc định nếu là mã ngắn sẵn
-}
-
 export default function QRTransferModal({ visible, onClose, qrPayload, onConfirm, paymentFundsList }: QRTransferModalProps) {
+  const [waitedOut, setWaitedOut] = useState(false);
+  const isPending = qrPayload?.status === 'pending';
+
+  useEffect(() => {
+    setWaitedOut(false);
+    if (!visible || !isPending) return;
+    const t = setTimeout(() => setWaitedOut(true), SERVER_NO_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [visible, isPending, qrPayload?.localOrderNo]);
+
   if (!qrPayload) return null;
 
   // Tìm quỹ ngân hàng tương ứng để render tên, stk
@@ -55,12 +42,18 @@ export default function QRTransferModal({ visible, onClose, qrPayload, onConfirm
   // Silent skip: Nếu không có hoặc chưa cài đặt thông tin số tài khoản và ngân hàng thì không hiển thị
   if (!bankName || !accountNo) return null;
 
-  const sanitizedBankCode = getVietQRBankCode(bankName);
-  // Loại bỏ các ký tự đặc biệt khỏi nội dung chuyển khoản để đảm bảo VietQR tương thích tốt nhất
-  const cleanOrderNo = qrPayload.orderNo.replace(/[^a-zA-Z0-9\s-_]/g, '');
-
-  // Tạo URL ảnh mã QR theo định dạng VietQR chính thức (compact2)
-  const qrUrl = `https://img.vietqr.io/image/${sanitizedBankCode}-${accountNo}-compact2.png?amount=${qrPayload.amount}&addInfo=${encodeURIComponent(cleanOrderNo)}&accountName=${encodeURIComponent(accountName)}`;
+  const bank = { bank_name: bankName, account_number: accountNo, account_name: accountName };
+  const cleanOrderNo = cleanTransferContent(qrPayload.orderNo);
+  // Hold the picture back while the server number is on its way, so nobody pays with a code that changes
+  const waiting = isPending && !waitedOut;
+  const isLocalCode = qrPayload.status === 'offline' || (isPending && waitedOut);
+  const qrUrl = vietQrImageUrl(bank, qrPayload.amount, cleanOrderNo);
+  const shareMessage = transferMessage({
+    title: `Thanh toán hoá đơn ${cleanOrderNo}`,
+    bank,
+    amount: qrPayload.amount,
+    content: cleanOrderNo,
+  });
 
   return (
     <Modal
@@ -95,11 +88,18 @@ export default function QRTransferModal({ visible, onClose, qrPayload, onConfirm
 
           {/* QR Image Frame */}
           <View className="p-4 bg-slate-50 border border-slate-200 rounded-2xl mb-4 items-center justify-center relative">
-            <Image
-              source={{uri: qrUrl}}
-              className="w-48 h-48 rounded-xl"
-              resizeMode="contain"
-            />
+            {waiting ? (
+              <View className="w-48 h-48 items-center justify-center">
+                <ActivityIndicator size="small" color="#fa5908" />
+                <Text className="text-xxs text-slate-500 font-medium mt-3 text-center px-2">Đang lấy mã hoá đơn từ máy chủ…</Text>
+              </View>
+            ) : (
+              <Image
+                source={{uri: qrUrl}}
+                className="w-48 h-48 rounded-xl"
+                resizeMode="contain"
+              />
+            )}
             
             <View className="absolute bg-orange-500 px-3 py-1 rounded-full border-2 border-white -bottom-2.5" style={{backgroundColor: '#fa5908'}}>
               <Text className="text-white text-micro font-semibold">VietQR ONIPay</Text>
@@ -115,8 +115,17 @@ export default function QRTransferModal({ visible, onClose, qrPayload, onConfirm
 
             <View className="flex-row justify-between">
               <Text className="text-xxs text-slate-400 font-medium">Nội dung chuyển:</Text>
-              <Text className="text-slate-800 text-xs font-semibold">{cleanOrderNo}</Text>
+              <Text className="text-slate-800 text-xs font-semibold">{waiting ? '…' : cleanOrderNo}</Text>
             </View>
+            {isLocalCode && (
+              <Text className="text-xxs text-amber-600 font-medium mt-2 leading-4">
+                Đơn chưa đồng bộ lên máy chủ nên đang dùng mã hoá đơn tạm trên máy. Khoản chuyển này cần đối soát tay.
+              </Text>
+            )}
+          </View>
+
+          <View className="w-full mb-4">
+            <QrShareActions imageUrl={qrUrl} fileLabel={cleanOrderNo} message={shareMessage} disabled={waiting} />
           </View>
 
           {/* Confirm */}

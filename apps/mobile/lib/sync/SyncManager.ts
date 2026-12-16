@@ -1,6 +1,6 @@
 import { db, expoDb } from '../db/client';
 import * as schema from '../db/schema';
-import { getApiBaseUrl, getApiHeaders } from '../api/config';
+import { getApiBaseUrl, getApiHeaders, SESSION_EXPIRED_MESSAGE } from '../api/config';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { eq } from 'drizzle-orm';
 import { formatDateTime } from '../utils/format';
@@ -848,8 +848,11 @@ export class SyncManager {
             console.log(`Đồng bộ hóa đơn #${localId} lên Cloud thành công! Server ID: ${serverId}, Server No: ${serverNo}`)
           } else {
             failedCount++;
-            const errorJson = await response.json().catch(() => ({}));
-            const message = errorJson.message || errorJson.error || response.statusText || `HTTP ${response.status}`;
+            // The body was already read into resData above; reading it again always gave {} and the
+            // user only saw "HTTP 401".
+            const message = response.status === 401
+              ? SESSION_EXPIRED_MESSAGE
+              : resData.message || resData.error || response.statusText || `HTTP ${response.status}`;
             errors.push({ orderId: order.id, status: response.status, message });
             if (targetOrderId) {
               await db.update(schema.orders)

@@ -9,6 +9,12 @@ const DEFAULT_PORT = '3000'; // Có thể cấu hình đổi sang 3001 hoặc IP
 
 let cachedApiUrl = 'https://oni.vn';
 
+// "https://oni.vn/" would produce "https://oni.vn//api/...": the server answers 308 and iOS
+// drops the Authorization header when following the redirect, so every call becomes a 401.
+function normalizeApiBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
 // 2. Hàm lấy URL động thời gian thực (Tránh lỗi copy-by-value của string primitive)
 export function getApiBaseUrl(): string {
   return cachedApiUrl;
@@ -18,8 +24,8 @@ export function getApiBaseUrl(): string {
 export async function loadApiBaseUrl(): Promise<string> {
   try {
     const saved = await AsyncStorage.getItem('custom_api_base_url');
-    if (saved) {
-      cachedApiUrl = saved.trim();
+    if (saved && normalizeApiBaseUrl(saved)) {
+      cachedApiUrl = normalizeApiBaseUrl(saved);
     }
   } catch (err) {
     console.error('Lỗi khi đọc custom_api_base_url:', err);
@@ -29,7 +35,7 @@ export async function loadApiBaseUrl(): Promise<string> {
 
 // 4. Hàm lưu trữ URL mới thiết lập
 export async function saveApiBaseUrl(newUrl: string): Promise<void> {
-  cachedApiUrl = newUrl.trim();
+  cachedApiUrl = normalizeApiBaseUrl(newUrl) || 'https://oni.vn';
   await AsyncStorage.setItem('custom_api_base_url', cachedApiUrl);
 }
 
@@ -39,6 +45,25 @@ loadApiBaseUrl();
 // 3.5 Global Fetch Middleware Interceptor to catch 401 Unauthorized & Auto-Refresh JWT
 const originalFetch = global.fetch;
 let activeRefreshPromise: Promise<string | null> | null = null;
+
+export const SESSION_EXPIRED_MESSAGE = 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+let expiredSessionHandledAt = 0;
+
+/** Clear what is left of the session once and go to the login screen (several 401s can arrive together). */
+async function handleExpiredSession() {
+  const now = Date.now();
+  if (now - expiredSessionHandledAt < 10_000) return;
+  expiredSessionHandledAt = now;
+
+  await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+  if (Platform.OS === 'android') {
+    const { ToastAndroid } = require('react-native');
+    ToastAndroid.show(SESSION_EXPIRED_MESSAGE, ToastAndroid.LONG);
+  } else {
+    Alert.alert('Cần đăng nhập lại', SESSION_EXPIRED_MESSAGE);
+  }
+  router.replace('/(auth)/login');
+}
 
 global.fetch = async (input, init) => {
   const response = await originalFetch(input, init);
@@ -82,17 +107,14 @@ global.fetch = async (input, init) => {
         });
       }
 
-      // Chỉ đăng xuất khi Refresh Token thực sự không còn hợp lệ (tránh văng tài khoản khi mạng chập chờn)
-      if (refreshResult === '__FATAL_AUTH__') {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session) {
-          await supabase.auth.signOut();
-          if (Platform.OS === 'android') {
-            const { ToastAndroid } = require('react-native');
-            ToastAndroid.show('Phiên làm việc hết hạn. Vui lòng đăng nhập lại.', ToastAndroid.LONG);
-          }
-          router.replace('/(auth)/login');
-        }
+      // Chỉ đăng xuất khi Refresh Token thực sự không còn hợp lệ (tránh văng tài khoản khi mạng chập chờn).
+      // The session may already be gone: supabase-js deletes it by itself when a background refresh is
+      // rejected, without leaving the screen. Requests then go out with no token and keep getting 401,
+      // so send the user to the login screen whether or not a session is still stored.
+      // Only shop/workspace data calls: a stray 401 on the login screen (notifications polling, etc.)
+      // must not pop the "session expired" alert.
+      if (refreshResult === '__FATAL_AUTH__' && /\/api\/(shops|tenants)\//.test(requestUrl)) {
+        await handleExpiredSession();
       }
     } catch (err) {
       console.warn('[API Middleware] Không thể làm mới token khi gặp 401:', err);
