@@ -60,7 +60,7 @@ export function AutoClearNotice({ status, amount }: { status: AutoClearStatus | 
     return (
       <p className="text-[11px] text-emerald-700 flex items-start gap-1">
         <CheckCircle2 className="w-3.5 h-3.5 mt-px shrink-0" />
-        Khách chuyển khoản đúng nội dung thì ONI tự gạch nợ, không cần bấm xác nhận.
+        ONI sẽ gạch nợ tự động khi nhận được chuyển khoản đúng nội dung QR.
       </p>
     )
   }
