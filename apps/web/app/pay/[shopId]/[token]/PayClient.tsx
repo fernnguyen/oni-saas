@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { VietQRPreview } from '@/app/components/ui/VietQRPreview'
+import { saveQrCard } from '@/lib/pos/qrCard'
 
 interface PublicRequest {
   shop_name: string
@@ -13,6 +14,29 @@ interface PublicRequest {
   remaining: number
   status: 'pending' | 'partially_paid' | 'paid' | 'cancelled' | 'expired'
   bank: { bank_name: string; account_number: string; account_name: string; qr_template: string } | null
+}
+
+function SaveQrButton({ bank, amount, content }: { bank: NonNullable<PublicRequest['bank']>; amount: number; content: string }) {
+  const [state, setState] = useState<'' | 'busy' | 'done' | 'error'>('')
+  return (
+    <button
+      type="button"
+      disabled={state === 'busy'}
+      onClick={async () => {
+        setState('busy')
+        try {
+          await saveQrCard(bank, amount, content)
+          setState('done')
+          setTimeout(() => setState(''), 2500)
+        } catch {
+          setState('error')
+        }
+      }}
+      className="mt-3 w-full rounded-xl border border-primary/30 py-2.5 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-60"
+    >
+      {state === 'busy' ? 'Đang tạo ảnh…' : state === 'done' ? 'Đã lưu ảnh QR' : state === 'error' ? 'Chưa lưu được, thử lại' : 'Tải ảnh QR'}
+    </button>
+  )
 }
 
 const vnd = (v: number) => `${Number(v || 0).toLocaleString('vi-VN')}đ`
@@ -122,6 +146,8 @@ export default function PayClient({ shopId, token }: { shopId: string; token: st
               hideFooter
               className="border-none shadow-none"
             />
+            <SaveQrButton bank={data.bank} amount={payNow} content={data.transfer_content || data.code} />
+            <p className="mt-1.5 text-center text-[11px] text-slate-500">Lưu ảnh rồi mở app ngân hàng, chọn quét QR từ ảnh.</p>
             <div className="mt-3">
               <CopyRow label="Số tiền" value={String(payNow)} display={vnd(payNow)} />
               <CopyRow label="Nội dung chuyển khoản" value={data.transfer_content || data.code} />
@@ -138,11 +164,10 @@ export default function PayClient({ shopId, token }: { shopId: string; token: st
             )}
             <div className="mt-3 border-t border-slate-200 pt-3 space-y-1.5 text-center text-xs leading-relaxed text-slate-500">
               <p>
-                Quý khách vui lòng giữ nguyên <strong className="text-slate-700">nội dung chuyển khoản</strong> để hệ thống tự động cập nhật.
+                Quý khách vui lòng giữ nguyên <strong className="text-slate-700">nội dung chuyển khoản</strong>. Sau khi nhận thanh toán, trang này sẽ tự cập nhật trạng thái.
               </p>
-              <p>Sau khi nhận được thanh toán, trang này sẽ tự cập nhật trạng thái.</p>
               <p>
-                Nếu đã thanh toán nhưng trạng thái chưa thay đổi, vui lòng liên hệ cửa hàng{' '}
+                Nếu đã thanh toán nhưng trạng thái chưa thay đổi, vui lòng liên hệ{' '}
                 <strong className="text-slate-700">{data.shop_name}</strong>.
               </p>
             </div>
