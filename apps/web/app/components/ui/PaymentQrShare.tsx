@@ -210,10 +210,8 @@ export function PaymentQrShare({ shopId, kind, orderId, customerId, customerName
     if (!request) return
     setCopying('link')
     try {
-      const url = paymentShareUrl(shopId, request.share_token)
-      const who = customerName ? `${customerName} ơi, ` : ''
-      await navigator.clipboard.writeText(`${who}mời quét QR hoặc mở link để chuyển khoản ${toVnd(remaining)}: ${url}`)
-      toast.success('Đã sao chép link thanh toán, dán vào Zalo / SMS để gửi khách')
+      await navigator.clipboard.writeText(paymentShareUrl(shopId, request.share_token))
+      toast.success('Đã sao chép link thanh toán')
     } catch {
       toast.error('Trình duyệt không cho sao chép, hãy thử lại')
     } finally {
@@ -291,7 +289,7 @@ export function PaymentQrShare({ shopId, kind, orderId, customerId, customerName
         />
       )}
       <div className="text-xs space-y-1">
-        <div className="flex justify-between gap-2"><span className="text-slate-500">Nội dung CK</span><span className="font-mono font-bold text-slate-800">{content}</span></div>
+        <div className="flex justify-between gap-2"><span className="text-slate-500">Nội dung CK</span><span className="font-bold tabular-nums text-slate-800">{content}</span></div>
         <div className="flex justify-between gap-2"><span className="text-slate-500">Số tiền</span><span className="font-bold text-slate-800">{toVnd(remaining)}</span></div>
         {paid > 0 && <div className="flex justify-between gap-2 text-amber-700"><span>Đã nhận</span><span className="font-bold">{toVnd(paid)}</span></div>}
       </div>

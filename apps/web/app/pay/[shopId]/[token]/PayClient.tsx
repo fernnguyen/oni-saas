@@ -32,8 +32,8 @@ function CopyRow({ label, value, display }: { label: string; value: string; disp
         }}
         className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 hover:text-primary"
       >
-        <span className="font-mono">{display ?? value}</span>
-        <span className="text-[10px] font-medium text-primary">{copied ? 'Đã chép' : 'Chép'}</span>
+        <span className="tabular-nums">{display ?? value}</span>
+        <span className="text-[10px] font-medium text-primary">{copied ? 'Đã copy' : 'Copy'}</span>
       </button>
     </div>
   )
