@@ -44,6 +44,13 @@
         "USE_BIOMETRIC",
         "USE_FINGERPRINT"
       ],
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.ACCESS_MEDIA_LOCATION"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
@@ -85,6 +92,15 @@
         {
           "photosPermission": "Ứng dụng cần truy cập thư viện ảnh để chọn ảnh sản phẩm hoặc ảnh đại diện.",
           "cameraPermission": "Ứng dụng cần truy cập camera để chụp ảnh sản phẩm."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Ứng dụng cần truy cập thư viện ảnh để chọn ảnh sản phẩm hoặc ảnh đại diện.",
+          "savePhotosPermission": "Ứng dụng cần quyền lưu ảnh để lưu mã QR thanh toán vào thư viện ảnh của bạn.",
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": []
         }
       ],
       "expo-apple-authentication",

@@ -7,6 +7,7 @@ import * as schema from '../../lib/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { getApiBaseUrl, getApiHeaders } from '../../lib/api/config';
 import { SyncManager } from '../../lib/sync/SyncManager';
+import { makeLocalOrderNo, settleQrPayload } from '../../lib/pos/paymentQr';
 import { getSystemTaxGroups } from '../../lib/utils/tax';
 
 
@@ -2437,7 +2438,7 @@ export function useTableManager(props: UseTableManagerProps) {
         const activeShiftId = await AsyncStorage.getItem('active_shift_id') || 'default-shift';
         await db.insert(schema.orders).values({
           id: orderId,
-          order_no: `HD-BAN-${nowTime.toString().substring(9)}`,
+          order_no: makeLocalOrderNo('HD-BAN'),
           status: 'in_progress',
           customer_id: targetCustomer?.id || 'C-DEFAULT-RETAIL',
           customer_name: targetCustomer?.name || 'Khách lẻ',
@@ -3196,7 +3197,7 @@ export function useTableManager(props: UseTableManagerProps) {
       // v2: stable local id per session so a retried checkout is idempotent
       const orderId = v2Lock ? `v2-checkout-${v2Lock.sessionId}` : (resolvedCurrentOrderId || `ORD-T-${Date.now()}`);
       const orderNoType = shopVertical === 'lodging' ? 'KS' : (shopVertical === 'sports_court' ? 'SAN' : 'POS');
-      const orderNo = `HD-${orderNoType}-${Date.now().toString().substring(9)}`;
+      const orderNo = makeLocalOrderNo(`HD-${orderNoType}`);
       const checkoutTimeStr = frozenCheckoutTime.toISOString();
       let syncSucceeded = false;
       let serverOrderNo = orderNo;
@@ -3432,7 +3433,8 @@ export function useTableManager(props: UseTableManagerProps) {
         // Silent skip: Chỉ hiển thị QR nếu Quỹ đã cài đặt số tài khoản ngân hàng và tên ngân hàng
         const hasValidBankSetup = transferP && transferFund && transferFund.account_number && transferFund.bank_name;
         if (hasValidBankSetup && transferP) {
-          setQrPayload({ amount: transferAmount, orderNo: orderNo, fund_id: transferP.fund_id });
+          // Online: the QR waits for the server order number (settled by the sync below)
+          setQrPayload({ amount: transferAmount, orderNo: orderNo, fund_id: transferP.fund_id, localOrderNo: orderNo, status: isOnline ? 'pending' : 'offline' });
           setTimeout(() => {
             setIsQrModalOpen(true);
           }, 400);
@@ -3562,6 +3564,7 @@ export function useTableManager(props: UseTableManagerProps) {
           if (syncRes.ok) {
             const syncData = await syncRes.json().catch(() => ({}));
             const resolvedServerOrderNo = syncData.order_no || orderNo;
+            settleQrPayload(setQrPayload, orderNo, syncData.order_no);
 
             // sync-batch đã tự hoàn tất order và giải phóng resource theo cấu hình
             // skip_cleaning_process; đảm bảo trạng thái SQLite & UI của bàn vừa thanh toán luôn được giải phóng
@@ -3603,6 +3606,7 @@ export function useTableManager(props: UseTableManagerProps) {
           } else {
             const syncError = await syncRes.json().catch(() => ({}));
             console.warn('[POS] Sync batch phòng bàn lỗi server:', syncRes.status, syncError);
+            settleQrPayload(setQrPayload, orderNo, null);
             showToast('Hóa đơn đã lưu cục bộ và đang chờ đồng bộ lại.', 'info');
             if (Platform.OS !== 'web') {
               setTimeout(() => {
@@ -3617,6 +3621,7 @@ export function useTableManager(props: UseTableManagerProps) {
               : '[POS] Sync phòng bàn trực tiếp thất bại, sẽ gửi qua hàng đợi sau:',
             syncErr?.name === 'AbortError' ? undefined : syncErr
           );
+          settleQrPayload(setQrPayload, orderNo, null);
           showToast('Hóa đơn đã lưu cục bộ và đang chờ đồng bộ lại.', 'info');
           if (Platform.OS !== 'web') {
             setTimeout(() => {

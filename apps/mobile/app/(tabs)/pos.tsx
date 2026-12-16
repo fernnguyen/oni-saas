@@ -31,6 +31,7 @@ import { ProductPreviewModal } from '../../components/pos/ProductPreviewModal';
 import CartCheckoutModal from '../../components/pos/CartCheckoutModal';
 import { PosItemEditModal } from '../../components/pos/PosItemEditModal';
 import QRTransferModal from '../../components/pos/QRTransferModal';
+import { makeLocalOrderNo, settleQrPayload, type QrPayload } from '../../lib/pos/paymentQr';
 import { ConflictResolutionModal } from '../../components/pos/ConflictResolutionModal';
 
 import { LodgingGuest, LodgingGuestsForm } from '../../components/pos/LodgingGuestsForm';
@@ -313,7 +314,7 @@ export default function PosScreen() {
   const [isEditingDiscount, setIsEditingDiscount] = useState(false);
   const [paymentRows, setPaymentRows] = useState<{ id: string; method: string; fund_id: string; amount: number }[]>([]);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
-  const [qrPayload, setQrPayload] = useState<{ amount: number; orderNo: string; fund_id: string } | null>(null);
+  const [qrPayload, setQrPayload] = useState<QrPayload | null>(null);
   const [openDropdownRowId, setOpenDropdownRowId] = useState<string | null>(null);
 
   // Hộp thoại xác nhận thay Alert.alert
@@ -1450,7 +1451,7 @@ export default function PosScreen() {
       const debtShopId = shopId;
       const currentUrl = isOnline ? getApiBaseUrl() : null;
       const orderId = `ORD-R-${Date.now()}`;
-      const orderNo = `HD-BL-${Date.now().toString().substring(9)}`; // BL = Bán Lẻ
+      const orderNo = makeLocalOrderNo('HD-BL'); // BL = Bán Lẻ; replaced by the server number once synced
       const nowStr = new Date().toISOString();
 
       // Calculate offline tax
@@ -1635,7 +1636,8 @@ export default function PosScreen() {
         // Silent skip nếu quỹ không tồn tại hoặc chưa cài đặt số tài khoản
         const hasValidBankSetup = transferP && transferFund && transferFund.account_number && transferFund.bank_name;
         if (hasValidBankSetup && transferP) {
-          setQrPayload({ amount: transferAmount, orderNo: orderNo, fund_id: transferP.fund_id });
+          // Online: the QR waits for the server order number (settled by the sync below)
+          setQrPayload({ amount: transferAmount, orderNo: orderNo, fund_id: transferP.fund_id, localOrderNo: orderNo, status: currentUrl ? 'pending' : 'offline' });
           setTimeout(() => {
             setIsQrModalOpen(true);
           }, 400);
@@ -1717,6 +1719,7 @@ export default function PosScreen() {
             const syncData = await directSyncRes.json().catch(() => ({}));
             let serverOrderNo = orderNo;
             if (syncData.order_no) serverOrderNo = syncData.order_no;
+            settleQrPayload(setQrPayload, orderNo, syncData.order_no);
 
             // Đánh dấu đã đồng bộ (synced) trong SQLite bảng orders/order_items
             if (Platform.OS !== 'web' && syncData.order_id) {
@@ -1783,6 +1786,7 @@ export default function PosScreen() {
             }
           } else {
             console.warn('[POS] Sync batch lỗi từ server, sẽ thử lại bằng hàng đợi:', directSyncRes.status);
+            settleQrPayload(setQrPayload, orderNo, null);
             if (Platform.OS !== 'web') {
               setTimeout(() => {
                 SyncManager.pushOfflineOrders(debtShopId).catch(() => {});
@@ -1794,6 +1798,7 @@ export default function PosScreen() {
           }
         } catch (syncErr) {
           console.warn('[POS] Sync trực tiếp thất bại, sẽ gửi qua hàng đợi sau:', syncErr);
+          settleQrPayload(setQrPayload, orderNo, null);
           if (Platform.OS !== 'web') {
             setTimeout(() => {
               SyncManager.pushOfflineOrders(debtShopId).catch(() => {});
