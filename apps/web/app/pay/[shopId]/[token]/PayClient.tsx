@@ -166,10 +166,6 @@ export default function PayClient({ shopId, token }: { shopId: string; token: st
               <p>
                 Quý khách vui lòng giữ nguyên <strong className="text-slate-700">nội dung chuyển khoản</strong>. Sau khi nhận thanh toán, trang này sẽ tự cập nhật trạng thái.
               </p>
-              <p>
-                Nếu đã thanh toán nhưng trạng thái chưa thay đổi, vui lòng liên hệ{' '}
-                <strong className="text-slate-700">{data.shop_name}</strong>.
-              </p>
             </div>
           </div>
         )}
