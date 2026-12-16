@@ -127,6 +127,14 @@ export async function POST(
       customer?: { name: string }
     }
 
+    // A malformed payload is the client's mistake: answer 400 instead of crashing into a 500.
+    if (!body || typeof body !== 'object' || !body.order || typeof body.order !== 'object' || !Array.isArray(body.items)) {
+      return NextResponse.json(
+        { error: 'Dữ liệu đồng bộ đơn hàng không hợp lệ (thiếu order hoặc items).' },
+        { status: 400 }
+      )
+    }
+
     const { local_order_id, server_order_id, order, items, payments, stock_movements: rawStockMovements, customer } = body
 
     if (!order.customer_name && customer?.name) {

@@ -16,6 +16,29 @@ export class ShopAccessError extends Error {
   }
 }
 
+/**
+ * A 401 used to leave no trace in the server logs. Say why, without the token itself:
+ * the Supabase error, and whether the request carried a bearer token and/or auth cookies.
+ */
+async function logUnauthorized(shopId: string, error: { name?: string; code?: string; message?: string } | null) {
+  try {
+    const { headers } = await import('next/headers')
+    const h = await headers()
+    const authHeader = h.get('authorization') || ''
+    const hasAuthCookie = /(?:^|;\s*)sb-[^=]*-auth-token/.test(h.get('cookie') || '')
+    console.warn('[shopAccess] 401', JSON.stringify({
+      shop_id: shopId,
+      reason: error ? (error.code || error.name || 'error') : 'no_user',
+      message: error?.message?.slice(0, 160) ?? null,
+      bearer: authHeader.toLowerCase().startsWith('bearer ') ? 'present' : authHeader ? 'malformed' : 'missing',
+      auth_cookie: hasAuthCookie,
+      client: h.get('user-agent')?.slice(0, 80) ?? null,
+    }))
+  } catch {
+    // logging must never change the response
+  }
+}
+
 export async function requireShopAccess(shopId: string, requiredPermission?: string | string[]): Promise<{
   userId: string
   connector: IDataConnector
@@ -27,6 +50,7 @@ export async function requireShopAccess(shopId: string, requiredPermission?: str
   const { data, error } = await supabase.auth.getUser()
 
   if (error || !data.user) {
+    await logUnauthorized(shopId, error)
     throw new ShopAccessError(401, 'Unauthorized')
   }
 
