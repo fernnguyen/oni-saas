@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { VietQRPreview } from '@/app/components/ui/VietQRPreview'
+import { saveQrCard } from '@/lib/pos/qrCard'
 
 interface PublicRequest {
   shop_name: string
@@ -13,6 +14,29 @@ interface PublicRequest {
   remaining: number
   status: 'pending' | 'partially_paid' | 'paid' | 'cancelled' | 'expired'
   bank: { bank_name: string; account_number: string; account_name: string; qr_template: string } | null
+}
+
+function SaveQrButton({ bank, amount, content }: { bank: NonNullable<PublicRequest['bank']>; amount: number; content: string }) {
+  const [state, setState] = useState<'' | 'busy' | 'done' | 'error'>('')
+  return (
+    <button
+      type="button"
+      disabled={state === 'busy'}
+      onClick={async () => {
+        setState('busy')
+        try {
+          await saveQrCard(bank, amount, content)
+          setState('done')
+          setTimeout(() => setState(''), 2500)
+        } catch {
+          setState('error')
+        }
+      }}
+      className="mt-3 w-full rounded-xl border border-primary/30 py-2.5 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-60"
+    >
+      {state === 'busy' ? 'Đang tạo ảnh…' : state === 'done' ? 'Đã lưu ảnh QR' : state === 'error' ? 'Chưa lưu được, thử lại' : 'Tải ảnh QR'}
+    </button>
+  )
 }
 
 const vnd = (v: number) => `${Number(v || 0).toLocaleString('vi-VN')}đ`
@@ -32,8 +56,8 @@ function CopyRow({ label, value, display }: { label: string; value: string; disp
         }}
         className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 hover:text-primary"
       >
-        <span className="font-mono">{display ?? value}</span>
-        <span className="text-[10px] font-medium text-primary">{copied ? 'Đã chép' : 'Chép'}</span>
+        <span className="tabular-nums">{display ?? value}</span>
+        <span className="text-[10px] font-medium text-primary">{copied ? 'Đã copy' : 'Copy'}</span>
       </button>
     </div>
   )
@@ -98,7 +122,7 @@ export default function PayClient({ shopId, token }: { shopId: string; token: st
         {data.status === 'paid' && (
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-center">
             <p className="text-base font-semibold text-emerald-700">Đã thanh toán</p>
-            <p className="mt-1 text-sm text-emerald-700/80">Cửa hàng đã nhận {vnd(data.paid_amount)}. Cảm ơn bạn!</p>
+            <p className="mt-1 text-sm text-emerald-700/80">Cửa hàng đã nhận {vnd(data.paid_amount)}. Cảm ơn Quý khách!</p>
           </div>
         )}
         {(data.status === 'cancelled' || data.status === 'expired') && (
@@ -122,6 +146,8 @@ export default function PayClient({ shopId, token }: { shopId: string; token: st
               hideFooter
               className="border-none shadow-none"
             />
+            <SaveQrButton bank={data.bank} amount={payNow} content={data.transfer_content || data.code} />
+            <p className="mt-1.5 text-center text-[11px] text-slate-500">Lưu ảnh rồi mở app ngân hàng, chọn quét QR từ ảnh.</p>
             <div className="mt-3">
               <CopyRow label="Số tiền" value={String(payNow)} display={vnd(payNow)} />
               <CopyRow label="Nội dung chuyển khoản" value={data.transfer_content || data.code} />
@@ -133,12 +159,14 @@ export default function PayClient({ shopId, token }: { shopId: string; token: st
             </div>
             {data.status === 'partially_paid' && (
               <p className="mt-2 rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800">
-                Đã nhận {vnd(data.paid_amount)} / {vnd(data.amount)}. Bạn có thể chuyển phần còn lại với cùng nội dung.
+                Đã nhận {vnd(data.paid_amount)} / {vnd(data.amount)}. Quý khách có thể chuyển phần còn lại với cùng nội dung chuyển khoản.
               </p>
             )}
-            <p className="mt-3 text-center text-[11px] text-slate-500">
-              Giữ nguyên <strong>nội dung chuyển khoản</strong> để cửa hàng tự động ghi nhận. Trang tự cập nhật khi nhận được tiền.
-            </p>
+            <div className="mt-3 border-t border-slate-200 pt-3 space-y-1.5 text-center text-xs leading-relaxed text-slate-500">
+              <p>
+                Quý khách vui lòng giữ nguyên <strong className="text-slate-700">nội dung chuyển khoản</strong>. Sau khi nhận thanh toán, trang này sẽ tự cập nhật trạng thái.
+              </p>
+            </div>
           </div>
         )}
       </div>

@@ -7,6 +7,7 @@ import { SlideOver } from './SlideOver'
 import { NumberInput } from './NumberInput'
 import { ConfirmDialog } from './ConfirmDialog'
 import { CopyableId } from './CopyableId'
+import { PaymentQrShare, useAutoClearStatus, clearsAutomatically } from './PaymentQrShare'
 import { BANKS } from '@/lib/constants/banks'
 import { Coins, Check, X, Clock, CheckCircle2, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react'
 
@@ -168,6 +169,7 @@ export function DebtCollectionSlideOver({
   const [hasAutoSelected, setHasAutoSelected] = useState(false)
 
   const customerId = entity?.customer_id || entity?.id || ''
+  const { data: autoClear } = useAutoClearStatus(open && entityType === 'customer' ? shopId : '')
 
   // Fetch unpaid orders for this customer
   const { data: debtOrdersData, isLoading: ordersLoading, isFetching: ordersFetching, refetch: refetchOrders } = useQuery({
@@ -648,6 +650,39 @@ export function DebtCollectionSlideOver({
                 )
               }
               return null
+            })()}
+
+            {/* Send a QR to the customer: they transfer, ONI clears the debt by itself */}
+            {(() => {
+              const selectedFund = funds.find(f => f.id === fundId)
+              if (!isCustomer || !customerId || !selectedFund || selectedFund.type !== 'bank' || !selectedFund.account_number) return null
+              const oneOrder = debtMode === 'by_order' && selectedOrderIds.length === 1
+              return (
+                <div className="space-y-1.5">
+                  <p className="text-xs text-slate-500">
+                    {clearsAutomatically(autoClear, amountToCollect)
+                      ? 'Khách chưa trả ngay? Gửi QR công nợ, sau khi khách chuyển khoản, ONI sẽ tự gạch nợ tương ứng.'
+                      : 'Khách chưa trả ngay? Gửi QR công nợ để khách chuyển khoản.'}
+                  </p>
+                  <PaymentQrShare
+                    shopId={shopId}
+                    kind={oneOrder ? 'order' : 'debt'}
+                    orderId={oneOrder ? selectedOrderIds[0] : undefined}
+                    customerId={customerId}
+                    customerName={entity?.name}
+                    amount={amountToCollect}
+                    fundId={fundId}
+                    onPaid={(r) => {
+                      toast.success(`${entity?.name || 'Khách'} đã chuyển khoản, ONI đã gạch nợ`)
+                      queryClient.invalidateQueries({ queryKey: ['orders-debt', shopId, customerId] })
+                      queryClient.invalidateQueries({ queryKey: ['debt', shopId] })
+                      queryClient.invalidateQueries({ queryKey: ['orders', shopId] })
+                      queryClient.invalidateQueries({ queryKey: ['cashbook', shopId] })
+                      if (r.status === 'paid') onSuccess()
+                    }}
+                  />
+                </div>
+              )
             })()}
           </div>
 
