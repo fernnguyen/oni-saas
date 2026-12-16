@@ -98,7 +98,7 @@ export default function PayClient({ shopId, token }: { shopId: string; token: st
         {data.status === 'paid' && (
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-center">
             <p className="text-base font-semibold text-emerald-700">Đã thanh toán</p>
-            <p className="mt-1 text-sm text-emerald-700/80">Cửa hàng đã nhận {vnd(data.paid_amount)}. Cảm ơn bạn!</p>
+            <p className="mt-1 text-sm text-emerald-700/80">Cửa hàng đã nhận {vnd(data.paid_amount)}. Cảm ơn Quý khách!</p>
           </div>
         )}
         {(data.status === 'cancelled' || data.status === 'expired') && (
@@ -133,12 +133,19 @@ export default function PayClient({ shopId, token }: { shopId: string; token: st
             </div>
             {data.status === 'partially_paid' && (
               <p className="mt-2 rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800">
-                Đã nhận {vnd(data.paid_amount)} / {vnd(data.amount)}. Bạn có thể chuyển phần còn lại với cùng nội dung.
+                Đã nhận {vnd(data.paid_amount)} / {vnd(data.amount)}. Quý khách có thể chuyển phần còn lại với cùng nội dung chuyển khoản.
               </p>
             )}
-            <p className="mt-3 text-center text-[11px] text-slate-500">
-              Giữ nguyên <strong>nội dung chuyển khoản</strong> để cửa hàng tự động ghi nhận. Trang tự cập nhật khi nhận được tiền.
-            </p>
+            <div className="mt-3 border-t border-slate-200 pt-3 space-y-1.5 text-center text-xs leading-relaxed text-slate-500">
+              <p>
+                Quý khách vui lòng giữ nguyên <strong className="text-slate-700">nội dung chuyển khoản</strong> để hệ thống tự động cập nhật.
+              </p>
+              <p>Sau khi nhận được thanh toán, trang này sẽ tự cập nhật trạng thái.</p>
+              <p>
+                Nếu đã thanh toán nhưng trạng thái chưa thay đổi, vui lòng liên hệ cửa hàng{' '}
+                <strong className="text-slate-700">{data.shop_name}</strong>.
+              </p>
+            </div>
           </div>
         )}
       </div>
