@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { AlertTriangle, CheckCircle2, Image as ImageIcon, Link2, QrCode, X } from 'lucide-react'
 import { VietQRPreview } from './VietQRPreview'
+import { ConfirmDialog } from './ConfirmDialog'
 import { BANKS } from '@/lib/constants/banks'
 import {
   cancelPaymentRequest, createPaymentRequest, fetchPaymentRequest, paymentShareUrl, toVnd, transferContentOf,
@@ -154,9 +155,36 @@ export function PaymentQrShare({ shopId, kind, orderId, customerId, customerName
   const onPaidRef = useRef(onPaid)
   onPaidRef.current = onPaid
 
-  // A different amount, order or account needs a new QR
-  const paramsKey = `${kind}|${orderId || ''}|${customerId || ''}|${amount}|${fundId}`
-  useEffect(() => { setRequest(null); setFund(null) }, [paramsKey])
+  const [lookingUp, setLookingUp] = useState(false)
+  const [confirmCancel, setConfirmCancel] = useState(false)
+
+  // A QR already sent for this customer / order (and account) is shown again when the panel reopens,
+  // so nobody creates a second one by mistake. A different amount does not hide it: cancel it first.
+  const targetKey = `${kind}|${orderId || ''}|${customerId || ''}|${fundId}`
+  useEffect(() => {
+    let gone = false
+    setRequest(null)
+    setFund(null)
+    const target = kind === 'order' ? orderId : customerId
+    if (!target || !fundId) return
+    setLookingUp(true)
+    ;(async () => {
+      try {
+        const q = kind === 'order' ? `order_id=${encodeURIComponent(target)}` : `customer_id=${encodeURIComponent(target)}`
+        const res = await fetch(`/api/shops/${shopId}/payment-requests?open=1&limit=20&${q}`)
+        if (!res.ok) return
+        const rows: PaymentRequestDTO[] = (await res.json()).data || []
+        const hit = rows.find((r) => r.kind === kind && r.fund_id === fundId && (kind !== 'order' || r.order_id === orderId))
+        if (!hit || gone) return
+        const d = await fetchPaymentRequest(shopId, hit.id)
+        if (d && !gone) { setRequest(d.request); setFund(d.fund) }
+      } catch { /* no lookup: the create button stays */ } finally {
+        if (!gone) setLookingUp(false)
+      }
+    })()
+    return () => { gone = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetKey, shopId])
 
   // Follow the QR while it is shown
   useEffect(() => {
@@ -192,6 +220,7 @@ export function PaymentQrShare({ shopId, kind, orderId, customerId, customerName
 
   async function handleCancel() {
     if (!request) return
+    setConfirmCancel(false)
     try {
       await cancelPaymentRequest(shopId, request.id)
       setRequest(null)
@@ -255,11 +284,11 @@ export function PaymentQrShare({ shopId, kind, orderId, customerId, customerName
       <button
         type="button"
         onClick={handleCreate}
-        disabled={creating || amount <= 0 || !fundId}
+        disabled={creating || lookingUp || amount <= 0 || !fundId}
         className="w-full rounded-xl border border-primary/30 bg-white py-2.5 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
       >
         <QrCode className="w-4 h-4" />
-        {creating ? 'Đang tạo QR…' : `Tạo QR ${toVnd(amount)} gửi khách`}
+        {creating ? 'Đang tạo QR…' : lookingUp ? 'Đang kiểm tra QR đã gửi…' : `Tạo QR ${toVnd(amount)} gửi khách`}
       </button>
       <AutoClearNotice status={autoStatus} amount={amount} />
       </div>
@@ -303,12 +332,27 @@ export function PaymentQrShare({ shopId, kind, orderId, customerId, customerName
           <ImageIcon className="w-3.5 h-3.5" />{copying === 'image' ? 'Đang tạo ảnh…' : 'Sao chép ảnh QR'}
         </button>
       </div>
+      {total !== amount && (
+        <p className="text-[11px] text-slate-600 rounded-lg bg-slate-50 px-2.5 py-1.5">
+          QR này đã tạo với số tiền {toVnd(total)}. Muốn đổi số tiền, hãy huỷ QR này rồi tạo QR mới.
+        </p>
+      )}
       <AutoClearNotice status={autoStatus} amount={remaining} />
       <p className="text-[11px] text-slate-500">QR dùng được 30 ngày; khách có thể chuyển nhiều lần với cùng nội dung.</p>
-      <button type="button" onClick={handleCancel}
+      <button type="button" onClick={() => setConfirmCancel(true)}
         className="w-full text-[11px] font-semibold text-red-600 hover:underline flex items-center justify-center gap-1 cursor-pointer">
         <X className="w-3 h-3" /> Huỷ QR này
       </button>
+      <ConfirmDialog
+        open={confirmCancel}
+        onClose={() => setConfirmCancel(false)}
+        onConfirm={handleCancel}
+        title="Huỷ QR đã gửi khách?"
+        description="Sau khi huỷ, nếu khách vẫn chuyển khoản theo QR này, ONI sẽ không tự gạch nợ. Bạn sẽ phải đối chiếu và gạch nợ bằng tay."
+        confirmLabel="Huỷ QR"
+        cancelLabel="Giữ QR"
+        variant="danger"
+      />
     </div>
   )
 }
