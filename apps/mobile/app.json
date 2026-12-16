@@ -2,7 +2,7 @@
   "expo": {
     "name": "Oni POS",
     "slug": "oni-pos",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "orientation": "default",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
@@ -33,8 +33,7 @@
         "NSFaceIDUsageDescription": "Ứng dụng cần quyền sử dụng Face ID để xác thực và đăng nhập nhanh vào tài khoản cửa hàng của bạn.",
         "ITSAppUsesNonExemptEncryption": false,
         "LSApplicationQueriesSchemes": ["zalosdk", "zaloshareext"]
-      },
-      "buildNumber": "4"
+      }
     },
     "android": {
       "package": "vn.oni.pos",
@@ -48,8 +47,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
-      },
-      "versionCode": 4
+      }
     },
     "plugins": [
       [
