@@ -45,6 +45,34 @@ export function vnDays(now = new Date()): VnDays {
   }
 }
 
+/** Sales of the same stretch of time one day and one month earlier */
+export interface PreviousSales { today: SalesTotal; month: SalesTotal }
+export interface SalesTotal { orders: number; revenue: number }
+/** 'YYYY-MM-DD HH:MM:SS' Vietnam time; each stretch is [start, end) */
+export interface PreviousMarks { dayStart: string; dayEnd: string; monthStart: string; monthEnd: string }
+
+/**
+ * Today is compared with yesterday up to this time of day, and this month with last
+ * month up to this day and time: a day or month still running against a full one
+ * would always look like a fall.
+ */
+export function previousMarks(now = new Date()): PreviousMarks {
+  const wall = now.getTime() + VN_OFFSET_MS
+  const fmt = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
+  const local = new Date(wall)
+  const y = local.getUTCFullYear(), m = local.getUTCMonth()
+  const today = Date.UTC(y, m, local.getUTCDate())
+  const thisMonth = Date.UTC(y, m, 1)
+  const lastMonth = Date.UTC(y, m - 1, 1)
+  return {
+    dayStart: fmt(today - DAY_MS),
+    dayEnd: fmt(wall - DAY_MS),
+    monthStart: fmt(lastMonth),
+    // 31 March against February: the whole of February
+    monthEnd: fmt(Math.min(lastMonth + (wall - thisMonth), thisMonth)),
+  }
+}
+
 /** Chosen period: `from` and `to` are both included, `until` is the day after `to`. */
 export interface DayRange { from: string; to: string; until: string }
 
@@ -130,6 +158,30 @@ export function rowsInRange(rows: { orders: Row[]; returns: Row[]; items: Row[];
     items: rows.items.filter((i) => ids.has(i.order_id)),
     payments: rows.payments.filter((p) => inside(p.paid_at || orderDate.get(p.order_id) || p.created_at)),
   }
+}
+
+/** Rows that count as sales: no cancelled orders, nor their items and payments (see pgReportQueries). */
+export function withoutCancelled(rows: { orders: Row[]; items: Row[]; payments: Row[] }) {
+  const cancelled = new Set(rows.orders.filter((o) => o.status === 'cancelled').map((o) => o.order_id || o.id))
+  return {
+    orders: rows.orders.filter((o) => o.status !== 'cancelled'),
+    items: rows.items.filter((i) => !cancelled.has(i.order_id)),
+    payments: rows.payments.filter((p) => !cancelled.has(p.order_id)),
+  }
+}
+
+export function previousSalesFromRows(orders: Row[], marks: PreviousMarks): PreviousSales {
+  const out: PreviousSales = { today: { orders: 0, revenue: 0 }, month: { orders: 0, revenue: 0 } }
+  for (const o of orders) {
+    if (o.is_return === 'TRUE') continue
+    const t = new Date(o.created_at ?? '').getTime()
+    if (Number.isNaN(t)) continue
+    const at = new Date(t + VN_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ')
+    const add = (s: SalesTotal) => { s.orders++; s.revenue += parseAmount(o.total_amount) }
+    if (at >= marks.dayStart && at < marks.dayEnd) add(out.today)
+    if (at >= marks.monthStart && at < marks.monthEnd) add(out.month)
+  }
+  return out
 }
 
 export function statusBreakdownFromRows(orders: Row[]): Record<string, number> {
@@ -246,6 +298,8 @@ export interface OverviewInputs {
   paymentMethods: MethodAmount[]
   orderPaymentMethods: MethodAmount[]
   resourceGroups: ResourceGroup[]
+  /** Absent for a chosen period */
+  previous?: PreviousSales
 }
 
 export function assembleOverview(input: OverviewInputs, resources: Row[], industryType: string, days: VnDays) {
@@ -267,6 +321,7 @@ export function assembleOverview(input: OverviewInputs, resources: Row[], indust
     today: sum(days.today),
     month: sum(days.monthStart),
     returns: { count: input.returns.count, refund: input.returns.refund },
+    ...(input.previous && { previous: input.previous }),
   }
 
   // ── Top products by revenue (excluding room/hour charges) ──

@@ -1,6 +1,6 @@
 import type { IDataConnector, TransactionClient } from '@oni/adapters'
 import { ReportBusyError } from './reportGuard'
-import type { DayBucket, DayRange, MethodAmount, ProductGroup, ResourceGroup, ReturnsTotal, VnDays } from './salesSummary'
+import type { DayBucket, DayRange, PreviousMarks, PreviousSales, MethodAmount, ProductGroup, ResourceGroup, ReturnsTotal, VnDays } from './salesSummary'
 
 // SQL aggregates behind orders/stats and reports/overview (Postgres only).
 //
@@ -28,6 +28,12 @@ export const scope = (alias = '') => {
 }
 
 export const isReturn = `COALESCE(is_return = 'TRUE', false)`
+
+/**
+ * Cancelled orders are not sales. They can still carry money: an order merged into
+ * another keeps its total, and the payments of a cancelled order stay after the refund.
+ */
+const notCancelled = (col = 'status') => `${col} IS DISTINCT FROM 'cancelled'`
 
 export type ReportTx = TransactionClient & { tenantId: string; branchId: string }
 
@@ -65,16 +71,32 @@ export const params = (tx: ReportTx, ...rest: unknown[]) => [tx.tenantId, tx.bra
 const before = (col: string, until: string | undefined, index: number) => (until ? ` AND ${col} < $${index}::timestamp` : '')
 const bounds = (...days: (string | undefined)[]) => days.filter((d): d is string => !!d)
 
-export async function queryOrderDays(tx: ReportTx, since: string, until?: string): Promise<DayBucket[]> {
+export async function queryOrderDays(tx: ReportTx, since: string, opts: { until?: string; skipCancelled?: boolean } = {}): Promise<DayBucket[]> {
   const rows = await tx.query(
     `SELECT to_char(created_at, 'YYYY-MM-DD') AS day, ${isReturn} AS is_return,
             COUNT(*)::int AS count, SUM(${num('total_amount')}) AS revenue, SUM(${num('debt_amount')}) AS debt
        FROM orders
-      WHERE ${scope()} AND created_at >= $3::timestamp${before('created_at', until, 4)}
+      WHERE ${scope()} AND created_at >= $3::timestamp${before('created_at', opts.until, 4)}${opts.skipCancelled ? ` AND ${notCancelled()}` : ''}
       GROUP BY 1, 2`,
-    params(tx, ...bounds(since, until)),
+    params(tx, ...bounds(since, opts.until)),
   )
   return rows.map((r) => ({ day: r.day, isReturn: r.is_return, count: r.count, revenue: Number(r.revenue), debt: Number(r.debt) }))
+}
+
+export async function queryPreviousSales(tx: ReportTx, m: PreviousMarks): Promise<PreviousSales> {
+  const day = 'created_at >= $3::timestamp AND created_at < $4::timestamp'
+  const month = 'created_at >= $5::timestamp AND created_at < $6::timestamp'
+  const [row] = await tx.query(
+    `SELECT (COUNT(*) FILTER (WHERE ${day}))::int AS day_orders, COALESCE(SUM(${num('total_amount')}) FILTER (WHERE ${day}), 0) AS day_revenue,
+            (COUNT(*) FILTER (WHERE ${month}))::int AS month_orders, COALESCE(SUM(${num('total_amount')}) FILTER (WHERE ${month}), 0) AS month_revenue
+       FROM orders
+      WHERE ${scope()} AND NOT ${isReturn} AND ${notCancelled()} AND ((${day}) OR (${month}))`,
+    params(tx, m.dayStart, m.dayEnd, m.monthStart, m.monthEnd),
+  )
+  return {
+    today: { orders: row?.day_orders ?? 0, revenue: Number(row?.day_revenue ?? 0) },
+    month: { orders: row?.month_orders ?? 0, revenue: Number(row?.month_revenue ?? 0) },
+  }
 }
 
 export async function queryProcessedReturns(tx: ReportTx, since: string, until?: string): Promise<ReturnsTotal> {
@@ -105,6 +127,7 @@ export async function queryProductGroups(tx: ReportTx, range?: DayRange): Promis
        FROM order_items i
        ${range ? `JOIN orders o ON o.id = i.order_id AND ${scope('o')} AND o.created_at >= $3::timestamp AND o.created_at < $4::timestamp` : ''}
       WHERE ${scope('i')} AND i.product_id IS NOT NULL AND i.product_id <> ''
+        AND NOT EXISTS (SELECT 1 FROM orders c WHERE c.id = i.order_id AND c.tenant_id = i.tenant_id AND c.status = 'cancelled')
       GROUP BY 1, 2`,
     params(tx, ...(range ? [range.from, range.until] : [])),
   )
@@ -118,6 +141,7 @@ export async function queryPaymentMethods(tx: ReportTx, since: string, until?: s
        FROM payments p
        LEFT JOIN orders o ON o.id = p.order_id AND o.tenant_id = p.tenant_id
       WHERE ${scope('p')}
+        AND ${notCancelled('o.status')}
         AND NOT (COALESCE(p.method, '') = '' AND COALESCE(p.amount, '') = '')
         AND ${at} >= $3::timestamp${before(at, until, 4)}
       GROUP BY 1`,
@@ -130,7 +154,7 @@ export async function queryOrderPaymentMethods(tx: ReportTx, since: string, unti
   const rows = await tx.query(
     `SELECT COALESCE(NULLIF(payment_method, ''), 'cash') AS method, SUM(${num('paid_amount')}) AS amount
        FROM orders
-      WHERE ${scope()} AND NOT ${isReturn} AND created_at >= $3::timestamp${before('created_at', until, 4)}
+      WHERE ${scope()} AND NOT ${isReturn} AND ${notCancelled()} AND created_at >= $3::timestamp${before('created_at', until, 4)}
       GROUP BY 1`,
     params(tx, ...bounds(since, until)),
   )
@@ -151,7 +175,7 @@ export async function queryResourceGroups(tx: ReportTx, days: VnDays, range?: Da
                 ${num('total_amount')} AS amount,
                 created_at
            FROM orders
-          WHERE ${scope()} AND NOT ${isReturn}${range ? ' AND created_at >= $5::timestamp AND created_at < $6::timestamp' : ''}
+          WHERE ${scope()} AND NOT ${isReturn} AND ${notCancelled()}${range ? ' AND created_at >= $5::timestamp AND created_at < $6::timestamp' : ''}
        ) o
       WHERE key IS NOT NULL AND lower(key) NOT LIKE 'takeaway%'
       GROUP BY key`,

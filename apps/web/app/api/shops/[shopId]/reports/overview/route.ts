@@ -8,6 +8,7 @@ import {
   queryOrderDays,
   queryOrderPaymentMethods,
   queryPaymentMethods,
+  queryPreviousSales,
   queryProcessedReturns,
   queryProductGroups,
   queryResourceGroups,
@@ -21,6 +22,8 @@ import {
   orderPaymentMethodsFromRows,
   parseDayRange,
   paymentMethodsFromRows,
+  previousMarks,
+  previousSalesFromRows,
   processedReturnsFromRows,
   productGroupsFromRows,
   rangeDays,
@@ -28,6 +31,7 @@ import {
   rowsInRange,
   statusBreakdownFromRows,
   vnDays,
+  withoutCancelled,
   type DayRange,
   type OverviewInputs,
   type VnDays,
@@ -38,15 +42,17 @@ const CACHE_TTL_MS = 30_000
 
 async function overviewInputs(connector: IDataConnector, days: VnDays, range?: DayRange): Promise<OverviewInputs> {
   const until = range?.until
+  const marks = range ? null : previousMarks()
   try {
     const sql = await withReportTx(connector, async (tx) => ({
-      buckets: await queryOrderDays(tx, days.seriesStart, until),
+      buckets: await queryOrderDays(tx, days.seriesStart, { until, skipCancelled: true }),
       returns: await queryProcessedReturns(tx, days.monthStart, until),
       statusBreakdown: await queryStatusBreakdown(tx, range),
       productGroups: await queryProductGroups(tx, range),
       paymentMethods: await queryPaymentMethods(tx, days.monthStart, until),
       orderPaymentMethods: await queryOrderPaymentMethods(tx, days.monthStart, until),
       resourceGroups: await queryResourceGroups(tx, days, range),
+      previous: marks ? await queryPreviousSales(tx, marks) : undefined,
     }))
     if (sql) return sql
   } catch (e) {
@@ -62,22 +68,28 @@ async function overviewInputs(connector: IDataConnector, days: VnDays, range?: D
     listAllConnectorRows(connector, 'order-items', { sortBy: 'created_at' }),
     listAllConnectorRows(connector, 'payments', { sortBy: 'created_at' }).catch(() => []),
   ])
+  const sales = withoutCancelled({ orders: allOrders, items: allItems, payments: allPayments })
   const { orders, returns, items, payments } = range
-    ? rowsInRange({ orders: allOrders, returns: allReturns, items: allItems, payments: allPayments }, range)
-    : { orders: allOrders, returns: allReturns, items: allItems, payments: allPayments }
+    ? rowsInRange({ ...sales, returns: allReturns }, range)
+    : { ...sales, returns: allReturns }
+  const statusOrders = range ? rowsInRange({ orders: allOrders, returns: [], items: [], payments: [] }, range).orders : allOrders
   return {
     buckets: orderDaysFromRows(orders, days.seriesStart),
     returns: processedReturnsFromRows(returns, days.monthStart),
-    statusBreakdown: statusBreakdownFromRows(orders),
+    statusBreakdown: statusBreakdownFromRows(statusOrders),
     productGroups: productGroupsFromRows(items),
     paymentMethods: paymentMethodsFromRows(payments, allOrders, days.monthStart),
     orderPaymentMethods: orderPaymentMethodsFromRows(orders, days.monthStart),
     resourceGroups: resourceGroupsFromRows(orders, days),
+    previous: marks ? previousSalesFromRows(orders, marks) : undefined,
   }
 }
 
 /**
- * GET reports/overview — today, this month and the last 30 days.
+ * Cancelled orders only show in statusBreakdown.
+ *
+ * GET reports/overview — today, this month and the last 30 days. kpi.previous holds
+ * yesterday and last month up to the same time, to compare with.
  * With ?from=&to= (YYYY-MM-DD, both included) every figure covers that period instead:
  * kpi.month and kpi.returns hold its totals, and the series is monthly beyond 92 days.
  */

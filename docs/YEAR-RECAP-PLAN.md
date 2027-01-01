@@ -96,7 +96,7 @@ Trang chủ của chi nhánh có popup (một lần cho mỗi shop, mỗi năm, 
 | Tiền giờ, tiền phòng lẫn trong sản phẩm | Có | Lọc bằng `isTimeChargeProduct` sẵn có |
 | `employee_id` có thể là email | Có trong luồng bàn | Không hiện nhân viên xuất sắc ở bản đầu |
 
-**Lệch với báo cáo hiện tại:** Báo cáo tổng quan đang cộng cả đơn hủy, còn Báo cáo lợi nhuận đã loại đơn hủy. Tổng kết năm chỉ tính đơn đã hoàn tất, nên có thể thấp hơn Tổng quan. Nếu còn đơn đang mở, số này cũng thấp hơn Báo cáo lợi nhuận. Việc sửa Tổng quan tách riêng vì làm đổi số shop đang thấy.
+**Lệch với báo cáo hiện tại:** Báo cáo tổng quan (từ 01/2027) và Báo cáo lợi nhuận đều đã loại đơn hủy nhưng vẫn tính đơn đang mở. Tổng kết năm chỉ tính đơn đã hoàn tất, nên có thể thấp hơn Tổng quan. Nếu còn đơn đang mở, số này cũng thấp hơn Báo cáo lợi nhuận. Việc sửa Tổng quan tách riêng vì làm đổi số shop đang thấy.
 
 ## 4. Quyền riêng tư
 

@@ -59,7 +59,7 @@ interface ResourceStats {
 }
 
 interface OverviewData {
-  kpi: { today: KpiPeriod; month: KpiPeriod; returns: { count: number; refund: number } }
+  kpi: { today: KpiPeriod; month: KpiPeriod; returns: { count: number; refund: number }; previous?: { today: KpiPeriod; month: KpiPeriod } }
   revenueSeries: RevenueDay[]
   topProducts: TopProduct[]
   statusBreakdown: Record<string, number>
@@ -205,6 +205,7 @@ const generateMockData = (): OverviewData => {
       today: { orders: 18, revenue: 5420000, debt: 450000 },
       month: { orders: 412, revenue: 124850000, debt: 12500000 },
       returns: { count: 6, refund: 2150000 },
+      previous: { today: { orders: 17, revenue: 5140000 }, month: { orders: 381, revenue: 110700000 } },
     },
     revenueSeries: series,
     topProducts: [
@@ -267,6 +268,22 @@ const PAYMENT_LABELS: Record<string, string> = {
   card: 'Thẻ ATM/Visa',
   unknown: 'Khác',
 };
+
+const averageOrder = (p: KpiPeriod) => (p.orders > 0 ? p.revenue / p.orders : 0);
+
+/** Change against the same stretch of the previous day or month. Nothing to compare with: nothing shown. */
+function Growth({ now, before, than }: { now: number; before?: number; than: string }) {
+  if (!before || before <= 0) return null;
+  const percent = Math.round(((now - before) / before) * 1000) / 10;
+  const tone = percent > 0 ? 'bg-emerald-50 text-emerald-600' : percent < 0 ? 'bg-rose-50 text-rose-600' : 'bg-slate-100 text-slate-500';
+  const text = percent > 999 ? '> +999%' : `${percent > 0 ? '+' : ''}${percent.toLocaleString('vi-VN')}%`;
+  return (
+    <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-400" title={`${than[0].toUpperCase()}${than.slice(1)}: ${fmtVND(Math.round(before))}`}>
+      <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${tone}`}>{text}</span>
+      so với {than}
+    </p>
+  );
+}
 
 /** KPI row of a chosen period, in place of the today / this month cards */
 function PeriodKpis({ period, data, error, retry }: { period: DayPeriod; data?: OverviewData; error: Error | null; retry: () => void }) {
@@ -417,6 +434,7 @@ export function ShopDashboard({ shop, connectorStatus, homePath, showRecap = fal
 
   // Process data based on active period filter
   const displayKpi = activeData?.kpi;
+  const previous = displayKpi?.previous;
   // Sales figures follow the chosen period; the state of rooms and tables stays live
   const stats = period ? periodData : activeData;
   let chartSeries = stats?.revenueSeries ?? [];
@@ -727,9 +745,9 @@ export function ShopDashboard({ shop, connectorStatus, homePath, showRecap = fal
                     <p className="text-[11px] font-medium text-orange-600 mt-0.5">Nợ: {fmtVND(displayKpi.today.debt)}</p>
                   ) : null}
                   <div className="mt-1 flex items-center justify-between">
-                    <p className="text-xs text-slate-400 font-medium">{displayKpi.today.orders} đơn hàng thành công</p>
-                    <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md">+5.4%</span>
+                    <p className="text-xs text-slate-400 font-medium">{displayKpi.today.orders} đơn hàng</p>
                   </div>
+                  <Growth now={displayKpi.today.revenue} before={previous?.today.revenue} than="cùng giờ hôm qua" />
                 </div>
               </div>
 
@@ -751,8 +769,8 @@ export function ShopDashboard({ shop, connectorStatus, homePath, showRecap = fal
                   ) : null}
                   <div className="mt-1 flex items-center justify-between">
                     <p className="text-xs text-slate-400 font-medium">{displayKpi.month.orders} đơn tích lũy</p>
-                    <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md">+12.8%</span>
                   </div>
+                  <Growth now={displayKpi.month.revenue} before={previous?.month.revenue} than="cùng kỳ tháng trước" />
                 </div>
               </div>
 
@@ -769,12 +787,12 @@ export function ShopDashboard({ shop, connectorStatus, homePath, showRecap = fal
                 </div>
                 <div className="mt-4">
                   <p className="text-xl md:text-2xl font-bold text-slate-800 tracking-tight">
-                    {fmtVND(displayKpi.month.orders > 0 ? displayKpi.month.revenue / displayKpi.month.orders : 0)}
+                    {fmtVND(Math.round(averageOrder(displayKpi.month)))}
                   </p>
                   <div className="mt-1 flex items-center justify-between">
                     <p className="text-xs text-slate-400 font-medium">Trung bình tháng</p>
-                    <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md">+4.2%</span>
                   </div>
+                  <Growth now={averageOrder(displayKpi.month)} before={previous && averageOrder(previous.month)} than="cùng kỳ tháng trước" />
                 </div>
               </div>
 

@@ -35,6 +35,14 @@ import {DrawerMenu} from '../../components/erp/DrawerMenu';
 import {formatCurrency} from '../../lib/utils/format';
 import {useVersion} from '../../contexts/VersionContext';
 
+/** '+5.4%' so với kỳ trước; chuỗi rỗng (ẩn nhãn) khi kỳ trước không có doanh thu */
+function formatGrowth(now: number, before?: number) {
+  if (!before || before <= 0) return '';
+  const g = ((now - before) / before) * 100;
+  if (g > 999) return '+999%';
+  return (g >= 0 ? '+' : '') + g.toFixed(1) + '%';
+}
+
 export default function DashboardScreen() {
   const {hasPermission, reloadPermissions} = usePermissions();
   const canViewReports = hasPermission('reports.view_shop');
@@ -62,9 +70,9 @@ export default function DashboardScreen() {
     expectedClosingCash: 0,
     topProducts: [] as Array<{name: string; qty: number; percentage: number; icon: string}>,
     chartData: [] as Array<{day: string; amount: number; height: number; isPeak: boolean}>,
-    todayGrowth: '+0.0%',
-    monthGrowth: '+0.0%',
-    aovGrowth: '+0.0%',
+    todayGrowth: '',
+    monthGrowth: '',
+    aovGrowth: '',
     refundRate: '0.0%',
     resourceStats: {
       enabled: false,
@@ -222,41 +230,30 @@ export default function DashboardScreen() {
       }
 
       if (isOwner) {
-        // Tính toán thô cho Owner
+        // Tính toán thô cho Owner (không tính đơn hủy, giống báo cáo trên máy chủ)
+        const isSale = (o: any) => o.status !== 'returned' && o.status !== 'cancelled';
         const todayMs = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()).getTime();
         const yesterdayMs = todayMs - 86400000;
         
         const todayOrdersList = allOrders.filter((o: any) => {
           const t = new Date(o.created_at || 0).getTime();
-          return t >= todayMs && o.status !== 'returned';
+          return t >= todayMs && isSale(o);
         });
         const todayRevenue = todayOrdersList.reduce((sum: number, o: any) => sum + o.total_amount, 0);
         const todayOrders = todayOrdersList.length;
 
-        // Tính tăng trưởng so với ngày hôm qua
+        // Tính tăng trưởng so với cùng giờ hôm qua
         const yesterdayOrdersList = allOrders.filter((o: any) => {
           const t = new Date(o.created_at || 0).getTime();
-          return t >= yesterdayMs && t < todayMs && o.status !== 'returned';
+          return t >= yesterdayMs && t < Date.now() - 86400000 && isSale(o);
         });
         const yesterdayRevenue = yesterdayOrdersList.reduce((sum: number, o: any) => sum + o.total_amount, 0);
-        let todayGrowth = '+0.0%';
-        if (yesterdayRevenue > 0) {
-          const g = ((todayRevenue - yesterdayRevenue) / yesterdayRevenue) * 100;
-          todayGrowth = (g >= 0 ? '+' : '') + g.toFixed(1) + '%';
-        }
+        const todayGrowth = formatGrowth(todayRevenue, yesterdayRevenue);
 
-        const monthOrdersList = allOrders.filter((o: any) => o.status !== 'returned');
+        const monthOrdersList = allOrders.filter((o: any) => isSale(o));
         const monthRevenue = monthOrdersList.reduce((sum: number, o: any) => sum + o.total_amount, 0);
         const monthOrders = monthOrdersList.length;
         const aovVal = monthOrders > 0 ? Math.round(monthRevenue / monthOrders) : 0;
-        const todayAov = todayOrders > 0 ? Math.round(todayRevenue / todayOrders) : 0;
-        const yesterdayAov = yesterdayOrdersList.length > 0 ? Math.round(yesterdayRevenue / yesterdayOrdersList.length) : 0;
-        
-        let aovGrowth = '+0.0%';
-        if (yesterdayAov > 0) {
-          const g = ((todayAov - yesterdayAov) / yesterdayAov) * 100;
-          aovGrowth = (g >= 0 ? '+' : '') + g.toFixed(1) + '%';
-        }
 
         // Bestsellers
         const productMap: Record<string, {name: string; qty: number}> = {};
@@ -290,7 +287,7 @@ export default function DashboardScreen() {
 
         // Chart 7 ngày thô
         const dateMap: Record<string, number> = {};
-        allOrders.forEach((o: any) => {
+        allOrders.filter(isSale).forEach((o: any) => {
           const dateStr = o.created_at ? o.created_at.substring(5, 10) : '05-26';
           dateMap[dateStr] = (dateMap[dateStr] || 0) + o.total_amount;
         });
@@ -331,8 +328,9 @@ export default function DashboardScreen() {
           topProducts: topProductsMapped,
           chartData: finalChartData,
           todayGrowth,
-          monthGrowth: '+4.8%',
-          aovGrowth,
+          // Máy không lưu đủ đơn của tháng trước nên không so sánh được
+          monthGrowth: '',
+          aovGrowth: '',
           refundRate: '0.0%',
           resourceStats
         });
@@ -419,9 +417,9 @@ export default function DashboardScreen() {
           refundCount: 0,
           topProducts: topProductsMapped,
           chartData: finalChartData,
-          todayGrowth: '+0.0%',
+          todayGrowth: '',
           monthGrowth: cashRatioStr,
-          aovGrowth: '+0.0%',
+          aovGrowth: '',
           refundRate: '0.0%',
           resourceStats
         });
@@ -520,26 +518,12 @@ export default function DashboardScreen() {
               const refundRev = resJson.kpi.returns.refund;
               const refundCount = resJson.kpi.returns.count;
 
-              // Tính tăng trưởng thực tế từ chuỗi 30 ngày
-              const series = resJson.revenueSeries || [];
-              let todayGrowth = '+0.0%';
-              let monthGrowth = '+0.0%';
-              if (series.length >= 2) {
-                const todayVal = series[series.length - 1]?.revenue || todayRev;
-                const yesterdayVal = series[series.length - 2]?.revenue || 0;
-                if (yesterdayVal > 0) {
-                  const g = ((todayVal - yesterdayVal) / yesterdayVal) * 100;
-                  todayGrowth = (g >= 0 ? '+' : '') + g.toFixed(1) + '%';
-                }
-              }
-              if (series.length >= 30) {
-                const last15 = series.slice(-15).reduce((sum: number, item: any) => sum + item.revenue, 0);
-                const prev15 = series.slice(-30, -15).reduce((sum: number, item: any) => sum + item.revenue, 0);
-                if (prev15 > 0) {
-                  const g = ((last15 - prev15) / prev15) * 100;
-                  monthGrowth = (g >= 0 ? '+' : '') + g.toFixed(1) + '%';
-                }
-              }
+              // So với cùng giờ hôm qua và cùng kỳ tháng trước. Máy chủ bản cũ chưa trả `previous`: ẩn nhãn
+              const prev = resJson.kpi.previous;
+              const averageOf = (p: any) => (p?.orders > 0 ? p.revenue / p.orders : 0);
+              const todayGrowth = formatGrowth(todayRev, prev?.today?.revenue);
+              const monthGrowth = formatGrowth(monthRev, prev?.month?.revenue);
+              const aovGrowth = formatGrowth(averageOf(resJson.kpi.month), averageOf(prev?.month));
 
               let refundRate = '0.0%';
               if (monthRev > 0) {
@@ -598,7 +582,7 @@ export default function DashboardScreen() {
                 chartData: chartDataMapped,
                 todayGrowth,
                 monthGrowth,
-                aovGrowth: todayOrd > 0 ? '+4.2%' : '+0.0%',
+                aovGrowth,
                 refundRate,
                 resourceStats: resJson.resourceStats || {
                   enabled: false,
@@ -675,8 +659,7 @@ export default function DashboardScreen() {
                 const refundCount = shiftReturns.length;
 
                 // Tăng trưởng doanh thu ca
-                let todayGrowth = '+0.0%';
-                let aovGrowth = '+0.0%';
+                let todayGrowth = '';
                 const shiftsHistory = historyJson.data || [];
                 if (shiftsHistory.length >= 2) {
                   const prevS = shiftsHistory[1];
@@ -692,16 +675,7 @@ export default function DashboardScreen() {
                     } catch (e) {}
                   }
                   const prevRev = (prevEx - prevOp) + prevBank + prevCard + prevMomo;
-                  if (prevRev > 0) {
-                    const g = ((todayRev - prevRev) / prevRev) * 100;
-                    todayGrowth = (g >= 0 ? '+' : '') + g.toFixed(1) + '%';
-                  }
-
-                  const prevAov = prevRev > 0 ? Math.round(prevRev / 5) : 0;
-                  if (prevAov > 0) {
-                    const g = ((aovVal - prevAov) / prevAov) * 100;
-                    aovGrowth = (g >= 0 ? '+' : '') + g.toFixed(1) + '%';
-                  }
+                  todayGrowth = formatGrowth(todayRev, prevRev);
                 }
 
                 // Tỷ lệ dòng tiền mặt ca
@@ -834,7 +808,8 @@ export default function DashboardScreen() {
                   chartData: finalChartData,
                   todayGrowth,
                   monthGrowth,
-                  aovGrowth,
+                  // Ca trước không lưu số đơn nên không có giá trị đơn trung bình để so
+                  aovGrowth: '',
                   refundRate,
                   resourceStats
                 };
