@@ -16,18 +16,18 @@ import type { DayBucket, MethodAmount, ProductGroup, ResourceGroup, ReturnsTotal
 const STATEMENT_TIMEOUT = '5s'
 const VN_TZ = 'Asia/Ho_Chi_Minh'
 
-const num = (col: string) =>
+export const num = (col: string) =>
   `(CASE WHEN ${col} ~ '^[[:space:]]*[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?[[:space:]]*$' THEN ${col}::numeric ELSE 0 END)`
 
-const vnTime = (col: string) =>
+export const vnTime = (col: string) =>
   `(CASE WHEN ${col} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)?$' THEN (${col}::timestamptz AT TIME ZONE '${VN_TZ}') END)`
 
-const scope = (alias = '') => {
+export const scope = (alias = '') => {
   const a = alias ? `${alias}.` : ''
   return `${a}tenant_id = $1 AND (${a}branch_id = $2 OR ${a}branch_id IS NULL OR ${a}branch_id = '') AND (${a}active IS NULL OR ${a}active <> 'FALSE')`
 }
 
-const isReturn = `COALESCE(is_return = 'TRUE', false)`
+export const isReturn = `COALESCE(is_return = 'TRUE', false)`
 
 export type ReportTx = TransactionClient & { tenantId: string; branchId: string }
 
@@ -59,7 +59,7 @@ export function isPgDataError(e: unknown) {
   return typeof code === 'string' && code.startsWith('22')
 }
 
-const params = (tx: ReportTx, ...rest: unknown[]) => [tx.tenantId, tx.branchId, ...rest]
+export const params = (tx: ReportTx, ...rest: unknown[]) => [tx.tenantId, tx.branchId, ...rest]
 
 export async function queryOrderDays(tx: ReportTx, since: string): Promise<DayBucket[]> {
   const rows = await tx.query(

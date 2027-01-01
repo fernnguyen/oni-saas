@@ -57,6 +57,7 @@ import {
   Clock,
   Banknote,
   ChefHat,
+  PartyPopper,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -318,6 +319,7 @@ export function buildNavGroups(options: BuildNavOptions, permissions: string[]):
         ] : []),
         { href: joinPath(base, '/reports/accounting'),  label: 'Kế toán',      icon: LineChart,    permission: 'accounting.view', proOnly: true },
         { href: joinPath(base, '/reports/tax'),        label: 'Báo cáo thuế', icon: Receipt,  permission: 'accounting.view' },
+        { href: joinPath(base, '/reports/recap'),       label: 'Tổng kết năm', icon: PartyPopper, permission: 'reports.view_shop' },
         { href: joinPath(base, '/reports/cod'),        label: 'Đối soát COD', icon: ArrowLeftRight,    permission: 'cod.view', hidden: true, proOnly: true },
       ],
     },

@@ -1,0 +1,102 @@
+/* Full-screen year recap. Colours come from lib/recap/looks through --ink, --v and --fg. */
+.root { position: fixed; inset: 0; z-index: 110; overflow: hidden; color-scheme: light; background: #fff; color: var(--ink); font: 500 17px/1.5 'Be Vietnam Pro', Inter, system-ui, sans-serif }
+.root * { box-sizing: border-box; min-width: 0 }
+.root button { font: inherit; font-weight: 600; font-size: 15px; cursor: pointer; border: 0; white-space: nowrap }
+.root :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
+.deck:focus { outline: none }
+
+.top { position: absolute; z-index: 3; inset: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 12px max(4vw, 16px) 0; color: var(--fg) }
+.progress { display: flex; flex: 1; gap: 6px }
+.progress button { flex: 1; min-height: 32px; padding: 0; background: none; color: inherit }
+.progress i { display: block; height: 4px; border-radius: 4px; background: currentColor; opacity: .3 }
+.progress .on i { opacity: 1 }
+.close { display: grid; place-items: center; width: 40px; height: 40px; margin-right: -9px; border-radius: 99px; background: none; color: inherit }
+.close:hover { background: #0000000f }
+
+.deck { display: flex; height: 100%; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none }
+.deck::-webkit-scrollbar { display: none }
+.deck section { position: relative; flex: 0 0 100%; height: 100%; overflow: hidden auto; scrollbar-width: none; scroll-snap-align: start; scroll-snap-stop: always; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; gap: 4vw; padding: 72px max(6vw, 16px) 88px }
+.deck section > div { position: relative }
+.deck section > .pattern { position: absolute; inset: 0; pointer-events: none }
+.pattern svg { width: 100%; height: 100%; display: block }
+
+.root h1, .root h2 { margin: 0; font-weight: 900; letter-spacing: -.025em; line-height: 1.14 }
+.root h1 { font-size: clamp(36px, 5.4vw, 78px) }
+.root h1 span { display: inline-block; white-space: nowrap; overflow-wrap: anywhere }
+.root h2 { font-size: clamp(26px, 3.1vw, 46px) }
+.root section p { max-width: 33em; margin: 14px 0 0; font-size: clamp(16px, 1.35vw, 20px) }
+.big { display: block; margin: .06em 0; font-size: clamp(60px, 9.6vw, 148px); font-weight: 900; letter-spacing: -.045em; line-height: 1.05; white-space: nowrap }
+.money { font-size: clamp(50px, 7.4vw, 118px) }
+.gap { margin-top: .5em }
+
+.ill svg { display: block; width: 100%; max-height: 70vh }
+.card { border-radius: 28px; padding: clamp(16px, 2.2vw, 32px); background: #fff; color: var(--ink); box-shadow: 0 18px 44px #00000014 }
+.dots { display: grid; grid-template-columns: repeat(var(--cols), 1fr); gap: clamp(3px, .4vw, 6px) }
+.dots i { aspect-ratio: 1; border-radius: 28% }
+.months { display: grid; gap: clamp(5px, 1.1vh, 12px) }
+.months > div { display: grid; grid-template-columns: 2.6em 1fr; align-items: center; gap: 8px; font-weight: 600 }
+.months b { display: flex; align-items: center; justify-content: flex-end; min-width: 6.6em; height: clamp(26px, 4.9vh, 42px); padding-right: 14px; border-radius: 0 99px 99px 0; white-space: nowrap }
+.tight { gap: clamp(3px, .7vh, 8px) }
+.tight b { height: clamp(20px, 4vh, 34px); font-size: 15px }
+.hours { display: flex; align-items: flex-end; gap: clamp(2px, .5vw, 8px); height: min(44vh, 380px) }
+.hours div { display: flex; flex: 1; flex-direction: column; justify-content: flex-end; height: 100%; text-align: center; font-size: 13px; font-weight: 600 }
+.hours i { display: block; margin-bottom: 6px; border-radius: 99px 99px 0 0 }
+.rank { display: grid; grid-template-columns: clamp(40px, 4.4vw, 62px) 1fr auto; gap: 16px; align-items: center; padding: clamp(5px, 1vh, 10px) 0; font-size: clamp(16px, 1.5vw, 21px); font-weight: 600 }
+.rank + .rank { border-top: 2px solid #0000000f }
+.rank b { font-size: 1.2em; font-weight: 900 }
+.rank svg, .fan svg { display: block; width: 100% }
+.fan + .fan { margin-top: 22px }
+.root .fan p { display: flex; justify-content: space-between; align-items: baseline; max-width: none; margin: 0; font-size: clamp(17px, 1.5vw, 21px); font-weight: 800 }
+.fan > div { display: grid; grid-template-columns: repeat(10, 1fr); gap: clamp(3px, .6vw, 9px); margin-top: 8px }
+.fact { text-align: center }
+.fact svg { display: block; width: 34%; max-height: 30vh; margin: 0 auto }
+.fact strong { display: block; font-size: clamp(52px, 7vw, 104px); font-weight: 900; line-height: 1.1; letter-spacing: -.04em; color: var(--v) }
+.root .fact p { margin: 0 auto }
+
+/* ── Share ── */
+.options { display: grid; grid-template-columns: repeat(2, minmax(0, 230px)); gap: 0 36px; margin-top: 24px }
+.options fieldset { margin: 0; padding: 0; border: 0 }
+.options legend { padding: 0 0 4px; font-size: 13px; font-weight: 600; opacity: .7 }
+.options label { display: grid; grid-template-columns: 16px 18px 1fr; align-items: center; gap: 11px; min-height: 36px; font-size: 15px; line-height: 1.3; cursor: pointer }
+.options .titles label { grid-template-columns: 16px 1fr }
+.options label + label { border-top: 1px solid #00000014 }
+.options svg { width: 18px; height: 18px }
+.options label:has([type=checkbox]:not(:checked)) :is(svg, span) { opacity: .55 }
+.options input { appearance: none; width: 16px; height: 16px; margin: 0; border: 1.5px solid #00000059; border-radius: 4px; background: #fff center/12px no-repeat; cursor: inherit }
+.options input[type=radio] { border-radius: 50% }
+.options input:checked { border-color: var(--v); background-color: var(--v); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.2l2.4 2.4 4.6-5'/%3E%3C/svg%3E") }
+.options input[type=radio]:checked { border-width: 5px; background: #fff }
+.out { position: relative; width: fit-content; margin: auto; --h: min(calc(100vh - 224px), 720px) }
+.out > div:first-child { height: var(--h); aspect-ratio: 4 / 5 }
+.out[data-size='9:16'] > div:first-child { aspect-ratio: 9 / 16 }
+.out canvas { display: block; width: 100%; height: 100%; border-radius: 18px; box-shadow: 0 20px 44px #00000021 }
+.bar { display: flex; align-items: center; justify-content: space-between; margin: 12px -10px 0 }
+.bar > div { display: flex; gap: 2px }
+.root .bar button { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 10px; border-radius: 8px; background: none; color: var(--ink); font-size: 14px; font-weight: 500 }
+.root .bar button:hover { background: #0000000d }
+.bar svg { flex: none; width: 16px; height: 16px }
+.root .bar button[aria-pressed=false] { opacity: .65 }
+.root .bar button[aria-pressed=true] { font-weight: 700 }
+.root .bar .save { color: var(--v); font-weight: 700 }
+.root section .say { position: absolute; right: 0; top: 100%; margin: 0; font-size: 13px; white-space: nowrap }
+
+.nav { position: absolute; z-index: 3; inset: auto auto 0 0; display: flex; gap: 10px; padding: 0 max(4vw, 16px) 20px }
+.root .nav button { min-height: 42px; padding: 0 20px; border-radius: 99px; background: #fff; color: var(--ink); box-shadow: 0 4px 14px #0000001f }
+.root .nav button:disabled { opacity: .5; cursor: default }
+
+@media (max-width: 760px) {
+  .deck section { grid-template-columns: minmax(0, 1fr); align-content: safe center; gap: 18px; padding-top: 64px }
+  .ill svg { max-height: 34vh }
+  .hours { height: 24vh }
+  .big { font-size: 68px }
+  .money { font-size: 52px }
+  .months b, .tight b { height: 24px }
+  .options { grid-template-columns: 1fr 1fr; gap: 0 20px; margin-top: 12px }
+  .options label { min-height: 40px; gap: 8px; font-size: 14px }
+  .out { --h: min(44vh, calc(88vw * 1.25)) }
+  .root .bar button { min-height: 44px }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .now .big, .now h1 { animation: up .6s cubic-bezier(.2, .9, .3, 1.2) both }
+  @keyframes up { from { transform: translateY(40px) scale(.94) } }
+}
