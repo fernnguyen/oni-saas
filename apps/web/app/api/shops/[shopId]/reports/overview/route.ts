@@ -45,7 +45,7 @@ async function overviewInputs(connector: IDataConnector, days: VnDays, range?: D
   const marks = range ? null : previousMarks()
   try {
     const sql = await withReportTx(connector, async (tx) => ({
-      buckets: await queryOrderDays(tx, days.seriesStart, { until, skipCancelled: true }),
+      buckets: await queryOrderDays(tx, days.seriesStart, until),
       returns: await queryProcessedReturns(tx, days.monthStart, until),
       statusBreakdown: await queryStatusBreakdown(tx, range),
       productGroups: await queryProductGroups(tx, range),

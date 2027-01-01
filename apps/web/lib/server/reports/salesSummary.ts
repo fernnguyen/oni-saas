@@ -268,7 +268,7 @@ export function resourceGroupsFromRows(orders: Row[], days: VnDays): ResourceGro
 
 export interface StatPeriod { count: number; revenue: number; debt: number }
 
-/** orders/stats: every order counts (any status), returns = processed refunds this month. */
+/** orders/stats: every order counts except cancelled ones (the buckets leave them out), returns = processed refunds this month. */
 export function assembleOrderStats(buckets: DayBucket[], returns: ReturnsTotal, days: VnDays) {
   const empty = (): StatPeriod => ({ count: 0, revenue: 0, debt: 0 })
   const today = empty(), yesterday = empty(), week = empty(), month = empty()

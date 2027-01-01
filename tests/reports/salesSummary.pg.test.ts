@@ -151,9 +151,9 @@ after(async () => {
   await pool.end()
 })
 
-async function sqlInputs(skipCancelled = false) {
+async function sqlInputs() {
   const r = await withReportTx(connector, async (tx) => ({
-    buckets: await queryOrderDays(tx, days.seriesStart, { skipCancelled }),
+    buckets: await queryOrderDays(tx, days.seriesStart),
     returns: await queryProcessedReturns(tx, days.monthStart),
     statusBreakdown: await queryStatusBreakdown(tx),
     productGroups: await queryProductGroups(tx),
@@ -165,14 +165,14 @@ async function sqlInputs(skipCancelled = false) {
   return r
 }
 
-async function rowInputs(skipCancelled = false) {
+async function rowInputs() {
   const orders = await listAllConnectorRows(connector, 'orders', { sortBy: 'created_at' }, 3)
   const returns = await listAllConnectorRows(connector, 'returns')
   const items = await listAllConnectorRows(connector, 'order-items')
   const payments = await listAllConnectorRows(connector, 'payments')
   const sales = withoutCancelled({ orders, items, payments })
   return {
-    buckets: orderDaysFromRows(skipCancelled ? sales.orders : orders, days.seriesStart),
+    buckets: orderDaysFromRows(sales.orders, days.seriesStart),
     returns: processedReturnsFromRows(returns, days.monthStart),
     statusBreakdown: statusBreakdownFromRows(orders),
     productGroups: productGroupsFromRows(sales.items),
@@ -189,19 +189,19 @@ test('orders/stats: SQL path matches the row path', { skip }, async () => {
   assert.deepEqual(viaSql, assembleOrderStats(rows.buckets, rows.returns, days))
 
   // today: 100k + 50k + NaN(0) + branch NULL 5k + branch '' 6k + future 11k
-  // orders/stats is the order list's own count: cancelled orders stay in (500k, 40k debt)
-  assert.equal(viaSql.today.count, 7)
-  assert.equal(viaSql.today.revenue, 672000)
-  assert.equal(viaSql.today.debt, 60000)
+  // Neither cancelled order counts
+  assert.equal(viaSql.today.count, 5)
+  assert.equal(viaSql.today.revenue, 172000)
+  assert.equal(viaSql.today.debt, 20000)
   assert.equal(viaSql.yesterday.count, 1)
-  assert.equal(viaSql.week.count, 10)
+  assert.equal(viaSql.week.count, 8)
   assert.deepEqual(viaSql.returns, { count: 1, revenue: 15000, debt: 0 })
 })
 
 test('reports/overview: SQL path matches the row path', { skip }, async () => {
   const resources = [{ id: 'R1', name: 'Bàn số 1', status: 'occupied', zone: 'A' }, { id: 'R2', name: 'Bàn số 2', status: 'available', zone: 'A' }]
-  const viaSql = assembleOverview(await sqlInputs(true), resources, 'cafe', days)
-  const viaRows = assembleOverview(await rowInputs(true), resources, 'cafe', days)
+  const viaSql = assembleOverview(await sqlInputs(), resources, 'cafe', days)
+  const viaRows = assembleOverview(await rowInputs(), resources, 'cafe', days)
   assert.deepEqual(viaSql, viaRows)
 
   assert.deepEqual(viaSql.topProducts.map((p) => [p.id, p.revenue, p.qty]), [['P-COFFEE', 65000, 3], ['P-TEA', 15000, 6.5]])
@@ -250,7 +250,7 @@ test('reports/overview for a chosen period: SQL path matches the row path', { sk
     assert.ok(range && range !== 'invalid')
     const d = rangeDays(range)
     const sql = await withReportTx(connector, async (tx) => ({
-      buckets: await queryOrderDays(tx, d.seriesStart, { until: range.until, skipCancelled: true }),
+      buckets: await queryOrderDays(tx, d.seriesStart, range.until),
       returns: await queryProcessedReturns(tx, d.monthStart, range.until),
       statusBreakdown: await queryStatusBreakdown(tx, range),
       productGroups: await queryProductGroups(tx, range),

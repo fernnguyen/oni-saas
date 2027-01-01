@@ -71,14 +71,14 @@ export const params = (tx: ReportTx, ...rest: unknown[]) => [tx.tenantId, tx.bra
 const before = (col: string, until: string | undefined, index: number) => (until ? ` AND ${col} < $${index}::timestamp` : '')
 const bounds = (...days: (string | undefined)[]) => days.filter((d): d is string => !!d)
 
-export async function queryOrderDays(tx: ReportTx, since: string, opts: { until?: string; skipCancelled?: boolean } = {}): Promise<DayBucket[]> {
+export async function queryOrderDays(tx: ReportTx, since: string, until?: string): Promise<DayBucket[]> {
   const rows = await tx.query(
     `SELECT to_char(created_at, 'YYYY-MM-DD') AS day, ${isReturn} AS is_return,
             COUNT(*)::int AS count, SUM(${num('total_amount')}) AS revenue, SUM(${num('debt_amount')}) AS debt
        FROM orders
-      WHERE ${scope()} AND created_at >= $3::timestamp${before('created_at', opts.until, 4)}${opts.skipCancelled ? ` AND ${notCancelled()}` : ''}
+      WHERE ${scope()} AND created_at >= $3::timestamp${before('created_at', until, 4)} AND ${notCancelled()}
       GROUP BY 1, 2`,
-    params(tx, ...bounds(since, opts.until)),
+    params(tx, ...bounds(since, until)),
   )
   return rows.map((r) => ({ day: r.day, isReturn: r.is_return, count: r.count, revenue: Number(r.revenue), debt: Number(r.debt) }))
 }
