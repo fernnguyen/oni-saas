@@ -45,6 +45,37 @@ export function vnDays(now = new Date()): VnDays {
   }
 }
 
+/** Chosen period: `from` and `to` are both included, `until` is the day after `to`. */
+export interface DayRange { from: string; to: string; until: string }
+
+export const MAX_RANGE_DAYS = 366
+
+/** Reads from/to ('YYYY-MM-DD') of a request. null when absent, 'invalid' when they make no usable period. */
+export function parseDayRange(from: string | null, to: string | null): DayRange | null | 'invalid' {
+  if (!from && !to) return null
+  const ms = (day: string | null) => {
+    if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return NaN
+    const t = Date.parse(`${day}T00:00:00Z`)
+    // Date.parse may roll 2026-02-30 over to March
+    return Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== day ? NaN : t
+  }
+  const length = (ms(to) - ms(from)) / DAY_MS + 1
+  if (!from || !to || !(length >= 1 && length <= MAX_RANGE_DAYS)) return 'invalid'
+  return { from, to, until: nextDay(to) }
+}
+
+/** The day marks that make assembleOverview report on a chosen period: its "month" is the period. */
+export const rangeDays = (r: DayRange): VnDays =>
+  ({ today: r.to, yesterday: '', weekStart: r.from, monthStart: r.from, seriesStart: r.from })
+
+/** Long periods chart by month ('YYYY-MM'): hundreds of daily bars cannot be read. */
+export function chartSeries(days: { date: string; revenue: number }[]) {
+  if (days.length <= 92) return days
+  const months = new Map<string, number>()
+  for (const d of days) months.set(d.date.slice(0, 7), (months.get(d.date.slice(0, 7)) ?? 0) + d.revenue)
+  return [...months].map(([date, revenue]) => ({ date, revenue }))
+}
+
 /** 'YYYY-MM-DD' in Vietnam for a stored timestamp, '' when unparseable. */
 export function vnDayOf(value: string | undefined): string {
   if (!value) return ''
@@ -85,6 +116,20 @@ export function processedReturnsFromRows(returns: Row[], since: string): Returns
     refund += parseAmount(r.total_refund)
   }
   return { count, refund }
+}
+
+/** Keeps the rows of a chosen period, on the same dates the SQL path uses. */
+export function rowsInRange(rows: { orders: Row[]; returns: Row[]; items: Row[]; payments: Row[] }, r: DayRange) {
+  const inside = (value: string | undefined) => { const day = vnDayOf(value); return day >= r.from && day <= r.to }
+  const orders = rows.orders.filter((o) => inside(o.created_at))
+  const ids = new Set(orders.map((o) => o.order_id || o.id))
+  const orderDate = new Map(rows.orders.map((o) => [o.order_id || o.id, o.created_at]))
+  return {
+    orders,
+    returns: rows.returns.filter((x) => inside(x.processed_at || x.created_at)),
+    items: rows.items.filter((i) => ids.has(i.order_id)),
+    payments: rows.payments.filter((p) => inside(p.paid_at || orderDate.get(p.order_id) || p.created_at)),
+  }
 }
 
 export function statusBreakdownFromRows(orders: Row[]): Record<string, number> {

@@ -1,6 +1,6 @@
 import type { IDataConnector, TransactionClient } from '@oni/adapters'
 import { ReportBusyError } from './reportGuard'
-import type { DayBucket, MethodAmount, ProductGroup, ResourceGroup, ReturnsTotal, VnDays } from './salesSummary'
+import type { DayBucket, DayRange, MethodAmount, ProductGroup, ResourceGroup, ReturnsTotal, VnDays } from './salesSummary'
 
 // SQL aggregates behind orders/stats and reports/overview (Postgres only).
 //
@@ -61,76 +61,83 @@ export function isPgDataError(e: unknown) {
 
 export const params = (tx: ReportTx, ...rest: unknown[]) => [tx.tenantId, tx.branchId, ...rest]
 
-export async function queryOrderDays(tx: ReportTx, since: string): Promise<DayBucket[]> {
+/** `until` bounds are exclusive days; without one the report runs up to now. */
+const before = (col: string, until: string | undefined, index: number) => (until ? ` AND ${col} < $${index}::timestamp` : '')
+const bounds = (...days: (string | undefined)[]) => days.filter((d): d is string => !!d)
+
+export async function queryOrderDays(tx: ReportTx, since: string, until?: string): Promise<DayBucket[]> {
   const rows = await tx.query(
     `SELECT to_char(created_at, 'YYYY-MM-DD') AS day, ${isReturn} AS is_return,
             COUNT(*)::int AS count, SUM(${num('total_amount')}) AS revenue, SUM(${num('debt_amount')}) AS debt
        FROM orders
-      WHERE ${scope()} AND created_at >= $3::timestamp
+      WHERE ${scope()} AND created_at >= $3::timestamp${before('created_at', until, 4)}
       GROUP BY 1, 2`,
-    params(tx, since),
+    params(tx, ...bounds(since, until)),
   )
   return rows.map((r) => ({ day: r.day, isReturn: r.is_return, count: r.count, revenue: Number(r.revenue), debt: Number(r.debt) }))
 }
 
-export async function queryProcessedReturns(tx: ReportTx, since: string): Promise<ReturnsTotal> {
+export async function queryProcessedReturns(tx: ReportTx, since: string, until?: string): Promise<ReturnsTotal> {
+  const at = `COALESCE(${vnTime('processed_at')}, created_at)`
   const [row] = await tx.query(
     `SELECT COUNT(*)::int AS count, COALESCE(SUM(${num('total_refund')}), 0) AS refund
        FROM returns
       WHERE ${scope()} AND status = 'processed'
-        AND COALESCE(${vnTime('processed_at')}, created_at) >= $3::timestamp`,
-    params(tx, since),
+        AND ${at} >= $3::timestamp${before(at, until, 4)}`,
+    params(tx, ...bounds(since, until)),
   )
   return { count: row?.count ?? 0, refund: Number(row?.refund ?? 0) }
 }
 
-export async function queryStatusBreakdown(tx: ReportTx): Promise<Record<string, number>> {
+export async function queryStatusBreakdown(tx: ReportTx, range?: DayRange): Promise<Record<string, number>> {
   const rows = await tx.query(
     `SELECT COALESCE(NULLIF(status, ''), 'unknown') AS status, COUNT(*)::int AS count
-       FROM orders WHERE ${scope()} GROUP BY 1`,
-    params(tx),
+       FROM orders WHERE ${scope()}${range ? ' AND created_at >= $3::timestamp AND created_at < $4::timestamp' : ''} GROUP BY 1`,
+    params(tx, ...(range ? [range.from, range.until] : [])),
   )
   return Object.fromEntries(rows.map((r) => [r.status, r.count]))
 }
 
-export async function queryProductGroups(tx: ReportTx): Promise<ProductGroup[]> {
+export async function queryProductGroups(tx: ReportTx, range?: DayRange): Promise<ProductGroup[]> {
   const rows = await tx.query(
-    `SELECT product_id, COALESCE(product_name, '') AS product_name,
-            SUM(${num('line_total')}) AS revenue, SUM(${num('qty')}) AS qty
-       FROM order_items
-      WHERE ${scope()} AND product_id IS NOT NULL AND product_id <> ''
+    `SELECT i.product_id, COALESCE(i.product_name, '') AS product_name,
+            SUM(${num('i.line_total')}) AS revenue, SUM(${num('i.qty')}) AS qty
+       FROM order_items i
+       ${range ? `JOIN orders o ON o.id = i.order_id AND ${scope('o')} AND o.created_at >= $3::timestamp AND o.created_at < $4::timestamp` : ''}
+      WHERE ${scope('i')} AND i.product_id IS NOT NULL AND i.product_id <> ''
       GROUP BY 1, 2`,
-    params(tx),
+    params(tx, ...(range ? [range.from, range.until] : [])),
   )
   return rows.map((r) => ({ productId: r.product_id, productName: r.product_name, revenue: Number(r.revenue), qty: Number(r.qty) }))
 }
 
-export async function queryPaymentMethods(tx: ReportTx, since: string): Promise<MethodAmount[]> {
+export async function queryPaymentMethods(tx: ReportTx, since: string, until?: string): Promise<MethodAmount[]> {
+  const at = `COALESCE(${vnTime('p.paid_at')}, o.created_at, p.created_at)`
   const rows = await tx.query(
     `SELECT COALESCE(p.method, '') AS method, SUM(${num('p.amount')}) AS amount
        FROM payments p
        LEFT JOIN orders o ON o.id = p.order_id AND o.tenant_id = p.tenant_id
       WHERE ${scope('p')}
         AND NOT (COALESCE(p.method, '') = '' AND COALESCE(p.amount, '') = '')
-        AND COALESCE(${vnTime('p.paid_at')}, o.created_at, p.created_at) >= $3::timestamp
+        AND ${at} >= $3::timestamp${before(at, until, 4)}
       GROUP BY 1`,
-    params(tx, since),
+    params(tx, ...bounds(since, until)),
   )
   return rows.map((r) => ({ method: r.method, amount: Number(r.amount) }))
 }
 
-export async function queryOrderPaymentMethods(tx: ReportTx, since: string): Promise<MethodAmount[]> {
+export async function queryOrderPaymentMethods(tx: ReportTx, since: string, until?: string): Promise<MethodAmount[]> {
   const rows = await tx.query(
     `SELECT COALESCE(NULLIF(payment_method, ''), 'cash') AS method, SUM(${num('paid_amount')}) AS amount
        FROM orders
-      WHERE ${scope()} AND NOT ${isReturn} AND created_at >= $3::timestamp
+      WHERE ${scope()} AND NOT ${isReturn} AND created_at >= $3::timestamp${before('created_at', until, 4)}
       GROUP BY 1`,
-    params(tx, since),
+    params(tx, ...bounds(since, until)),
   )
   return rows.map((r) => ({ method: r.method, amount: Number(r.amount) }))
 }
 
-export async function queryResourceGroups(tx: ReportTx, days: VnDays): Promise<ResourceGroup[]> {
+export async function queryResourceGroups(tx: ReportTx, days: VnDays, range?: DayRange): Promise<ResourceGroup[]> {
   const rows = await tx.query(
     `SELECT key, MAX(name) AS name,
             COUNT(*)::int AS count, SUM(amount) AS revenue,
@@ -144,11 +151,11 @@ export async function queryResourceGroups(tx: ReportTx, days: VnDays): Promise<R
                 ${num('total_amount')} AS amount,
                 created_at
            FROM orders
-          WHERE ${scope()} AND NOT ${isReturn}
+          WHERE ${scope()} AND NOT ${isReturn}${range ? ' AND created_at >= $5::timestamp AND created_at < $6::timestamp' : ''}
        ) o
       WHERE key IS NOT NULL AND lower(key) NOT LIKE 'takeaway%'
       GROUP BY key`,
-    params(tx, days.today, days.monthStart),
+    params(tx, days.today, days.monthStart, ...(range ? [range.from, range.until] : [])),
   )
   return rows.map((r) => ({
     key: r.key,

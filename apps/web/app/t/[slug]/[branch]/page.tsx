@@ -2,6 +2,7 @@ import { redirect, notFound } from 'next/navigation';
 import { getSupabaseServerClient } from '@/lib/server/supabaseServer';
 import { getSupabaseAdminClient } from '@/lib/server/supabaseAdmin';
 import { getTenantAndShopBySlugs } from '@/lib/server/shops';
+import { isTenantOwner } from '@/lib/server/bankNotify/owner';
 import { ShopDashboard } from '@/app/s/[slug]/ShopDashboard';
 
 interface Props {
@@ -23,12 +24,15 @@ export default async function BranchPage({ params }: Props) {
 
   if (!shop) notFound();
 
-  const { data: connector } = await admin
-    .from('connectors')
-    .select('id, status')
-    .eq('tenant_id', shop.tenant_id)
-    .eq('status', 'active')
-    .maybeSingle();
+  const [{ data: connector }, isOwner] = await Promise.all([
+    admin
+      .from('connectors')
+      .select('id, status')
+      .eq('tenant_id', shop.tenant_id)
+      .eq('status', 'active')
+      .maybeSingle(),
+    isTenantOwner(authData.user.id, shop.tenant_id),
+  ]);
 
   const connectorStatus = connector?.status ?? null;
   const connectorId = connector?.id ?? null;
@@ -48,6 +52,7 @@ export default async function BranchPage({ params }: Props) {
       connectorStatus={connectorStatus}
       connectorId={connectorId}
       homePath={homePath}
+      showRecap={isOwner}
     />
   );
 }

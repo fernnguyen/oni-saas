@@ -19,6 +19,10 @@ import {
 import {
   assembleOrderStats,
   assembleOverview,
+  chartSeries,
+  parseDayRange,
+  rangeDays,
+  rowsInRange,
   orderDaysFromRows,
   orderPaymentMethodsFromRows,
   paymentMethodsFromRows,
@@ -197,6 +201,69 @@ test('reports/overview: SQL path matches the row path', { skip }, async () => {
   assert.equal(viaSql.paymentRevenue.bank_transfer, 50000)
   assert.equal(viaSql.paymentRevenue.momo, undefined)
   assert.equal(viaSql.kpi.returns.count, 1)
+})
+
+test('reports/overview for a chosen period: SQL path matches the row path', { skip }, async () => {
+  for (const [from, to] of [[days.yesterday, days.yesterday], [dayOffset(-7), days.yesterday], [dayOffset(-45), dayOffset(-40)], [dayOffset(-7), days.today]]) {
+    const range = parseDayRange(from, to)
+    assert.ok(range && range !== 'invalid')
+    const d = rangeDays(range)
+    const sql = await withReportTx(connector, async (tx) => ({
+      buckets: await queryOrderDays(tx, d.seriesStart, range.until),
+      returns: await queryProcessedReturns(tx, d.monthStart, range.until),
+      statusBreakdown: await queryStatusBreakdown(tx, range),
+      productGroups: await queryProductGroups(tx, range),
+      paymentMethods: await queryPaymentMethods(tx, d.monthStart, range.until),
+      orderPaymentMethods: await queryOrderPaymentMethods(tx, d.monthStart, range.until),
+      resourceGroups: await queryResourceGroups(tx, d, range),
+    }))
+    assert.ok(sql)
+    const all = {
+      orders: await listAllConnectorRows(connector, 'orders', { sortBy: 'created_at' }, 3),
+      returns: await listAllConnectorRows(connector, 'returns'),
+      items: await listAllConnectorRows(connector, 'order-items'),
+      payments: await listAllConnectorRows(connector, 'payments'),
+    }
+    const r = rowsInRange(all, range)
+    const viaRows = assembleOverview({
+      buckets: orderDaysFromRows(r.orders, d.seriesStart),
+      returns: processedReturnsFromRows(r.returns, d.monthStart),
+      statusBreakdown: statusBreakdownFromRows(r.orders),
+      productGroups: productGroupsFromRows(r.items),
+      paymentMethods: paymentMethodsFromRows(r.payments, all.orders, d.monthStart),
+      orderPaymentMethods: orderPaymentMethodsFromRows(r.orders, d.monthStart),
+      resourceGroups: resourceGroupsFromRows(r.orders, d),
+    }, [], 'cafe', d)
+    const viaSql = assembleOverview(sql, [], 'cafe', d)
+    assert.deepEqual(viaSql, viaRows, `${from} → ${to}`)
+
+    if (from === to) {
+      assert.deepEqual(viaSql.kpi.month, { orders: 1, revenue: 70000, debt: 0 })
+      assert.equal(viaSql.revenueSeries.length, 1)
+      assert.equal(viaSql.topProducts.length, 0)
+    }
+    if (to === dayOffset(-40)) {
+      assert.deepEqual(viaSql.kpi.returns, { count: 1, refund: 5000 })
+      assert.equal(viaSql.paymentRevenue.momo, 12345)
+    }
+    // The future-dated order and the other branch stay out
+    if (to === days.today) assert.equal(viaSql.kpi.month.revenue, 161000 + 70000 + 30000 + 45000)
+  }
+})
+
+test('parseDayRange rejects periods that cannot be read', () => {
+  assert.equal(parseDayRange(null, null), null)
+  assert.deepEqual(parseDayRange('2026-12-31', '2026-12-31'), { from: '2026-12-31', to: '2026-12-31', until: '2027-01-01' })
+  for (const [a, b] of [['2026-12-02', '2026-12-01'], ['2026-02-30', '2026-03-01'], ['2026-01-01', null], ['2025-01-01', '2026-06-01'], ["2026-01-01'", '2026-01-02']]) {
+    assert.equal(parseDayRange(a, b), 'invalid', `${a} → ${b}`)
+  }
+  assert.ok(parseDayRange('2028-01-01', '2028-12-31') !== 'invalid')
+})
+
+test('chartSeries groups long periods by month without losing revenue', () => {
+  const series = Array.from({ length: 120 }, (_, i) => ({ date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), revenue: 10 }))
+  assert.deepEqual(chartSeries(series).map((m) => [m.date, m.revenue]), [['2026-01', 310], ['2026-02', 280], ['2026-03', 310], ['2026-04', 300]])
+  assert.equal(chartSeries(series.slice(0, 92)).length, 92)
 })
 
 test('SQL aggregates use the report indexes', { skip }, async () => {

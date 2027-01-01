@@ -16,14 +16,19 @@ import {
 } from '@/lib/server/reports/pgReportQueries'
 import {
   assembleOverview,
+  chartSeries,
   orderDaysFromRows,
   orderPaymentMethodsFromRows,
+  parseDayRange,
   paymentMethodsFromRows,
   processedReturnsFromRows,
   productGroupsFromRows,
+  rangeDays,
   resourceGroupsFromRows,
+  rowsInRange,
   statusBreakdownFromRows,
   vnDays,
+  type DayRange,
   type OverviewInputs,
   type VnDays,
 } from '@/lib/server/reports/salesSummary'
@@ -31,16 +36,17 @@ import { handleApiError } from '../../../_helpers'
 
 const CACHE_TTL_MS = 30_000
 
-async function overviewInputs(connector: IDataConnector, days: VnDays): Promise<OverviewInputs> {
+async function overviewInputs(connector: IDataConnector, days: VnDays, range?: DayRange): Promise<OverviewInputs> {
+  const until = range?.until
   try {
     const sql = await withReportTx(connector, async (tx) => ({
-      buckets: await queryOrderDays(tx, days.seriesStart),
-      returns: await queryProcessedReturns(tx, days.monthStart),
-      statusBreakdown: await queryStatusBreakdown(tx),
-      productGroups: await queryProductGroups(tx),
-      paymentMethods: await queryPaymentMethods(tx, days.monthStart),
-      orderPaymentMethods: await queryOrderPaymentMethods(tx, days.monthStart),
-      resourceGroups: await queryResourceGroups(tx, days),
+      buckets: await queryOrderDays(tx, days.seriesStart, until),
+      returns: await queryProcessedReturns(tx, days.monthStart, until),
+      statusBreakdown: await queryStatusBreakdown(tx, range),
+      productGroups: await queryProductGroups(tx, range),
+      paymentMethods: await queryPaymentMethods(tx, days.monthStart, until),
+      orderPaymentMethods: await queryOrderPaymentMethods(tx, days.monthStart, until),
+      resourceGroups: await queryResourceGroups(tx, days, range),
     }))
     if (sql) return sql
   } catch (e) {
@@ -49,24 +55,32 @@ async function overviewInputs(connector: IDataConnector, days: VnDays): Promise<
   }
 
   // Non-Postgres connectors: read every page (a fixed limit silently drops the newest rows)
-  const [orders, returns, items, payments] = await Promise.all([
+  const [allOrders, allReturns, allItems, allPayments] = await Promise.all([
     listAllConnectorRows(connector, 'orders', { sortBy: 'created_at' }),
     // Tab Returns may not exist yet — fall back to empty gracefully
     listAllConnectorRows(connector, 'returns').catch(() => []),
     listAllConnectorRows(connector, 'order-items', { sortBy: 'created_at' }),
     listAllConnectorRows(connector, 'payments', { sortBy: 'created_at' }).catch(() => []),
   ])
+  const { orders, returns, items, payments } = range
+    ? rowsInRange({ orders: allOrders, returns: allReturns, items: allItems, payments: allPayments }, range)
+    : { orders: allOrders, returns: allReturns, items: allItems, payments: allPayments }
   return {
     buckets: orderDaysFromRows(orders, days.seriesStart),
     returns: processedReturnsFromRows(returns, days.monthStart),
     statusBreakdown: statusBreakdownFromRows(orders),
     productGroups: productGroupsFromRows(items),
-    paymentMethods: paymentMethodsFromRows(payments, orders, days.monthStart),
+    paymentMethods: paymentMethodsFromRows(payments, allOrders, days.monthStart),
     orderPaymentMethods: orderPaymentMethodsFromRows(orders, days.monthStart),
     resourceGroups: resourceGroupsFromRows(orders, days),
   }
 }
 
+/**
+ * GET reports/overview — today, this month and the last 30 days.
+ * With ?from=&to= (YYYY-MM-DD, both included) every figure covers that period instead:
+ * kpi.month and kpi.returns hold its totals, and the series is monthly beyond 92 days.
+ */
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ shopId: string }> }
@@ -77,12 +91,19 @@ export async function GET(
     const industryType = shop?.industry_type ?? 'retail'
     const fresh = req.nextUrl.searchParams.get('fresh') === '1'
 
-    const result = await runReport(`reports-overview:${shopId}:${industryType}`, { ttlMs: CACHE_TTL_MS, fresh }, async () => {
-      const days = vnDays()
+    const range = parseDayRange(req.nextUrl.searchParams.get('from'), req.nextUrl.searchParams.get('to'))
+    if (range === 'invalid') {
+      return NextResponse.json({ error: 'Khoảng ngày không hợp lệ (tối đa 366 ngày)' }, { status: 400 })
+    }
+
+    const period = range ? `:${range.from}:${range.to}` : ''
+    const result = await runReport(`reports-overview:${shopId}:${industryType}${period}`, { ttlMs: CACHE_TTL_MS, fresh }, async () => {
+      const days = range ? rangeDays(range) : vnDays()
       // Sequential on purpose: each guarded job holds at most one pool connection
-      const inputs = await overviewInputs(connector, days)
+      const inputs = await overviewInputs(connector, days, range ?? undefined)
       const resources = await listAllConnectorRows(connector, 'location-resources').catch(() => [])
-      return assembleOverview(inputs, resources, industryType, days)
+      const overview = assembleOverview(inputs, resources, industryType, days)
+      return range ? { ...overview, revenueSeries: chartSeries(overview.revenueSeries) } : overview
     })
 
     return NextResponse.json(result)

@@ -1,6 +1,6 @@
 # Tổng kết năm (Year Recap): kế hoạch
 
-Ngày lập: 01/01/2027. Trạng thái: xong bước 1 đến 4 ở bản desktop, chưa commit, chưa thử với tài khoản thật.
+Ngày lập: 01/01/2027. Trạng thái: xong bước 1 đến 4 ở bản desktop, chưa thử với tài khoản thật.
 Bản mẫu bấm được: `docs/mockups/year-recap.html` (số liệu minh họa, chọn được 5 ngành).
 
 ## 1. Mục tiêu
@@ -78,6 +78,8 @@ Ngưỡng dưới đây là đề xuất, cần chỉnh lại theo phân bố s�
 Màn chia sẻ cho chủ shop chọn một trong tối đa 5 danh hiệu: 2 danh hiệu đạt được theo số liệu, còn lại là câu trung tính hợp ngành (`TITLE_CHOICES` trong `recap.ts`). Nhà thuốc có thêm: Điểm tựa an tâm, Tận tâm mỗi ngày, Khỏe cùng bà con.
 
 Shop "Bán lẻ" có ít nhất 3 trong 10 món bán chạy là hàng tạp hóa (mì, sữa, nước, trứng…) sẽ dùng giao diện tạp hóa.
+
+Trang chủ của chi nhánh có popup (một lần cho mỗi shop, mỗi năm, trên từng trình duyệt) và banner để mở lại. Cả hai chỉ hiện với chủ sở hữu (`isTenantOwner`) và chỉ khi shop đủ dữ liệu. Menu Báo cáo vẫn theo quyền `reports.view_shop`.
 
 ## 3. Độ tin cậy của dữ liệu
 

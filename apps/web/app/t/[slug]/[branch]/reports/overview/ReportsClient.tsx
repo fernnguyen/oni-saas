@@ -2,6 +2,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { PageHeader } from '@/app/components/ui/PageHeader'
+import { PeriodPicker, fmtPeriodDay, periodDays, periodLabel, type DayPeriod } from '@/app/components/reports/PeriodPicker'
+import { useOverviewPeriod } from '@/app/components/reports/useOverviewPeriod'
 import { getPaymentMethodLabel } from '@oni/core'
 
 interface Props { shopId: string }
@@ -79,9 +81,12 @@ function MiniBarChart({ data }: { data: { label: string; tooltipLabel?: string; 
 }
 
 export function ReportsClient({ shopId }: Props) {
-  const [timeFilter, setTimeFilter] = useState<'today' | 'week' | 'month' | '30days'>('month')
+  const [timeFilter, setTimeFilter] = useState<'today' | 'week' | 'month' | '30days' | 'custom'>('month')
+  const [customPeriod, setCustomPeriod] = useState<DayPeriod | null>(null)
+  const period = timeFilter === 'custom' ? customPeriod : null
+  const { data: periodData, error: periodError, refetch: refetchPeriod } = useOverviewPeriod<OverviewData>(shopId, period)
 
-  const { data, isLoading } = useQuery<OverviewData>({
+  const { data: currentData, isLoading } = useQuery<OverviewData>({
     queryKey: ['reports-overview', shopId],
     queryFn: async () => {
       const res = await fetch(`/api/shops/${shopId}/reports/overview`)
@@ -104,7 +109,45 @@ export function ReportsClient({ shopId }: Props) {
     )
   }
 
-  if (!data) return null
+  if (!currentData) return null
+
+  const filterBar = (
+    <div className="relative inline-flex w-fit flex-wrap rounded-xl border border-slate-200/50 bg-slate-100 p-1">
+      {([['today', 'Hôm nay'], ['week', '7 ngày qua'], ['month', 'Tháng này'], ['30days', '30 ngày qua']] as const).map(([key, label]) => (
+        <button
+          key={key}
+          onClick={() => setTimeFilter(key)}
+          className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+            timeFilter === key ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+      <PeriodPicker value={period} onChange={(p) => { setCustomPeriod(p); setTimeFilter('custom') }} />
+    </div>
+  )
+
+  if (period && !periodData) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Báo cáo tổng quan" />
+        {filterBar}
+        {periodError ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-100 bg-red-50/50 px-5 py-4 text-sm text-red-700">
+            {periodError.message}
+            <button onClick={() => refetchPeriod()} className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-red-50">Thử lại</button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4" aria-busy>
+            {[1, 2, 3, 4].map((i) => <div key={i} className="h-24 animate-pulse rounded-xl bg-slate-100" />)}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const data = period && periodData ? periodData : currentData
 
   const { kpi, revenueSeries, topProducts, statusBreakdown, paymentRevenue } = data
 
@@ -127,18 +170,19 @@ export function ReportsClient({ shopId }: Props) {
     displaySeries = revenueSeries.slice(-30)
   }
 
-  const chartTitle = {
+  const chartTitle = period ? `Doanh thu ${periodLabel(period)}` : {
     today: 'Doanh thu hôm nay',
     week: 'Doanh thu 7 ngày qua',
     month: 'Doanh thu tháng này',
     '30days': 'Doanh thu 30 ngày qua',
+    custom: 'Doanh thu',
   }[timeFilter]
 
   const chartData = displaySeries.map((d, i) => {
     const parts = d.date.split('-')
     const [y, m, day] = parts.length === 3 ? parts : [d.date, '', '']
-    const formattedLabel = parts.length === 3 ? `${day}/${m}` : d.date
-    const formattedTooltip = parts.length === 3 ? `${day}/${m}/${y}` : d.date
+    const formattedLabel = parts.length === 3 ? `${day}/${m}` : fmtPeriodDay(d.date)
+    const formattedTooltip = parts.length === 3 ? `${day}/${m}/${y}` : fmtPeriodDay(d.date)
     const step = Math.max(1, Math.floor(displaySeries.length / 7))
 
     return {
@@ -156,19 +200,33 @@ export function ReportsClient({ shopId }: Props) {
   return (
     <div className="space-y-6">
       <PageHeader title="Báo cáo tổng quan" />
+      {filterBar}
 
       {/* KPIs */}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        <KpiCard
-          label="Doanh thu hôm nay"
-          value={fmtVND(kpi.today.revenue)}
-          sub={`${kpi.today.orders} đơn`}
-        />
-        <KpiCard
-          label="Doanh thu tháng này"
-          value={fmtVND(kpi.month.revenue)}
-          sub={`${kpi.month.orders} đơn`}
-        />
+        {period ? (
+          <>
+            <KpiCard label={`Doanh thu ${periodLabel(period)}`} value={fmtVND(kpi.month.revenue)} sub={`${kpi.month.orders} đơn`} />
+            <KpiCard
+              label="Doanh thu trung bình mỗi ngày"
+              value={fmtVND(Math.round(kpi.month.revenue / periodDays(period)))}
+              sub={`trong ${periodDays(period)} ngày`}
+            />
+          </>
+        ) : (
+          <>
+            <KpiCard
+              label="Doanh thu hôm nay"
+              value={fmtVND(kpi.today.revenue)}
+              sub={`${kpi.today.orders} đơn`}
+            />
+            <KpiCard
+              label="Doanh thu tháng này"
+              value={fmtVND(kpi.month.revenue)}
+              sub={`${kpi.month.orders} đơn`}
+            />
+          </>
+        )}
         <KpiCard
           label="Trả hàng"
           value={String(kpi.returns.count) + ' phiếu'}
@@ -179,7 +237,7 @@ export function ReportsClient({ shopId }: Props) {
           value={kpi.month.revenue > 0
             ? ((kpi.returns.refund / kpi.month.revenue) * 100).toFixed(1) + '%'
             : '—'}
-          sub="so với doanh thu tháng"
+          sub={period ? 'so với doanh thu' : 'so với doanh thu tháng'}
         />
       </div>
 
@@ -187,40 +245,6 @@ export function ReportsClient({ shopId }: Props) {
       <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
           <h2 className="text-sm font-semibold text-slate-700">{chartTitle}</h2>
-          <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200/50 w-fit">
-            <button
-              onClick={() => setTimeFilter('today')}
-              className={`rounded-lg px-3 py-1 text-xs font-semibold transition-all ${
-                timeFilter === 'today' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Hôm nay
-            </button>
-            <button
-              onClick={() => setTimeFilter('week')}
-              className={`rounded-lg px-3 py-1 text-xs font-semibold transition-all ${
-                timeFilter === 'week' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              7 ngày qua
-            </button>
-            <button
-              onClick={() => setTimeFilter('month')}
-              className={`rounded-lg px-3 py-1 text-xs font-semibold transition-all ${
-                timeFilter === 'month' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Tháng này
-            </button>
-            <button
-              onClick={() => setTimeFilter('30days')}
-              className={`rounded-lg px-3 py-1 text-xs font-semibold transition-all ${
-                timeFilter === '30days' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              30 ngày qua
-            </button>
-          </div>
         </div>
         <MiniBarChart data={chartData} />
         <div className="mt-1 flex justify-between text-xs text-slate-400">
@@ -330,7 +354,7 @@ export function ReportsClient({ shopId }: Props) {
 
           {/* Payment method breakdown */}
           <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
-            <h2 className="mb-4 text-sm font-semibold text-slate-700">Hình thức thanh toán (tháng này)</h2>
+            <h2 className="mb-4 text-sm font-semibold text-slate-700">Hình thức thanh toán {period ? `(${periodLabel(period)})` : '(tháng này)'}</h2>
             {paymentEntries.length === 0 ? (
               <p className="py-4 text-center text-sm text-slate-400">Chưa có dữ liệu</p>
             ) : (

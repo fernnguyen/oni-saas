@@ -5,7 +5,7 @@ import { RecapClient } from './RecapClient'
 
 interface Props {
   params: Promise<{ slug: string; branch: string }>
-  searchParams: Promise<{ year?: string }>
+  searchParams: Promise<{ year?: string; from?: string }>
 }
 
 /** "Chi nhánh 1" says nothing on a shared picture: use the business name instead */
@@ -13,7 +13,7 @@ const GENERIC_NAME = /^(chi nhánh|cơ sở|trụ sở|cửa hàng chính|mặc 
 
 export default async function RecapPage({ params, searchParams }: Props) {
   const { slug, branch } = await params
-  const { year } = await searchParams
+  const { year, from } = await searchParams
   const supabase = await getSupabaseServerClient()
   const { data: authData } = await supabase.auth.getUser()
 
@@ -29,7 +29,7 @@ export default async function RecapPage({ params, searchParams }: Props) {
     <RecapClient
       shopId={shop.id}
       shopName={shopName}
-      closeHref={`/${branch}/reports/overview`}
+      closeHref={from === 'home' ? `/${branch}` : `/${branch}/reports/overview`}
       year={/^\d{4}$/.test(year ?? '') ? year : undefined}
     />
   )
