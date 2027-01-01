@@ -10,6 +10,7 @@ import {
   queryOrderDays,
   queryOrderPaymentMethods,
   queryPaymentMethods,
+  queryPreviousSales,
   queryProcessedReturns,
   queryProductGroups,
   queryResourceGroups,
@@ -19,14 +20,21 @@ import {
 import {
   assembleOrderStats,
   assembleOverview,
+  chartSeries,
+  parseDayRange,
+  rangeDays,
+  rowsInRange,
   orderDaysFromRows,
   orderPaymentMethodsFromRows,
   paymentMethodsFromRows,
+  previousMarks,
+  previousSalesFromRows,
   processedReturnsFromRows,
   productGroupsFromRows,
   resourceGroupsFromRows,
   statusBreakdownFromRows,
   vnDays,
+  withoutCancelled,
 } from '../../apps/web/lib/server/reports/salesSummary'
 
 // The SQL aggregates must give the same orders/stats and reports/overview as the
@@ -101,6 +109,10 @@ before(async () => {
 
   // Orders: today, yesterday, this week, older; junk amounts; other branch / no branch / soft-deleted
   const o1 = await order({ day: days.today, total: '100000', debt: '20000', method: 'cash', resource_id: 'R1', metadata: { resource_name: 'Bàn 1' } })
+  // Cancelled but still carrying money, like an order merged into another
+  const gone = await order({ day: days.today, total: '500000', debt: '40000', status: 'cancelled', method: 'momo', resource_id: 'R1' })
+  await item(gone, 'P-COFFEE', 'Cà phê', '9', '500000')
+  await payment(gone, 'cash', '500000', new Date().toISOString())
   const o2 = await order({ day: days.today, time: '00:00:01', total: '50000', method: 'bank_transfer', metadata: { resource_id: 'R2', resource_name: 'Bàn 2' } })
   await order({ day: days.today, time: '23:59:59', total: 'NaN', status: 'cancelled' })
   await order({ day: days.yesterday, total: '70000', metadata: { resource_name: 'Takeaway' } })
@@ -158,14 +170,15 @@ async function rowInputs() {
   const returns = await listAllConnectorRows(connector, 'returns')
   const items = await listAllConnectorRows(connector, 'order-items')
   const payments = await listAllConnectorRows(connector, 'payments')
+  const sales = withoutCancelled({ orders, items, payments })
   return {
-    buckets: orderDaysFromRows(orders, days.seriesStart),
+    buckets: orderDaysFromRows(sales.orders, days.seriesStart),
     returns: processedReturnsFromRows(returns, days.monthStart),
     statusBreakdown: statusBreakdownFromRows(orders),
-    productGroups: productGroupsFromRows(items),
-    paymentMethods: paymentMethodsFromRows(payments, orders, days.monthStart),
-    orderPaymentMethods: orderPaymentMethodsFromRows(orders, days.monthStart),
-    resourceGroups: resourceGroupsFromRows(orders, days),
+    productGroups: productGroupsFromRows(sales.items),
+    paymentMethods: paymentMethodsFromRows(sales.payments, orders, days.monthStart),
+    orderPaymentMethods: orderPaymentMethodsFromRows(sales.orders, days.monthStart),
+    resourceGroups: resourceGroupsFromRows(sales.orders, days),
   }
 }
 
@@ -176,11 +189,12 @@ test('orders/stats: SQL path matches the row path', { skip }, async () => {
   assert.deepEqual(viaSql, assembleOrderStats(rows.buckets, rows.returns, days))
 
   // today: 100k + 50k + NaN(0) + branch NULL 5k + branch '' 6k + future 11k
-  assert.equal(viaSql.today.count, 6)
+  // Neither cancelled order counts
+  assert.equal(viaSql.today.count, 5)
   assert.equal(viaSql.today.revenue, 172000)
   assert.equal(viaSql.today.debt, 20000)
   assert.equal(viaSql.yesterday.count, 1)
-  assert.equal(viaSql.week.count, 9)
+  assert.equal(viaSql.week.count, 8)
   assert.deepEqual(viaSql.returns, { count: 1, revenue: 15000, debt: 0 })
 })
 
@@ -197,6 +211,100 @@ test('reports/overview: SQL path matches the row path', { skip }, async () => {
   assert.equal(viaSql.paymentRevenue.bank_transfer, 50000)
   assert.equal(viaSql.paymentRevenue.momo, undefined)
   assert.equal(viaSql.kpi.returns.count, 1)
+  // Two cancelled orders: none of their money or count, but still in the status list
+  assert.deepEqual(viaSql.kpi.today, { orders: 5, revenue: 172000, debt: 20000 })
+  assert.equal(viaSql.statusBreakdown.cancelled, 2)
+})
+
+test('previousMarks compares equal stretches of time', () => {
+  // 15:30 on 12 December 2026 in Vietnam
+  assert.deepEqual(previousMarks(new Date('2026-12-12T08:30:00Z')), {
+    dayStart: '2026-12-11 00:00:00', dayEnd: '2026-12-11 15:30:00', monthStart: '2026-11-01 00:00:00', monthEnd: '2026-11-12 15:30:00',
+  })
+  // January looks back at December; just after midnight in Vietnam is still the day before in UTC
+  assert.deepEqual(previousMarks(new Date('2026-12-31T17:05:00Z')), {
+    dayStart: '2026-12-31 00:00:00', dayEnd: '2026-12-31 00:05:00', monthStart: '2026-12-01 00:00:00', monthEnd: '2026-12-01 00:05:00',
+  })
+  // 31 March has no match in February: all of February
+  assert.equal(previousMarks(new Date('2026-03-31T05:00:00Z')).monthEnd, '2026-03-01 00:00:00')
+})
+
+test('previous sales: SQL path matches the row path and stops at the same time of day', { skip }, async () => {
+  const orders = await listAllConnectorRows(connector, 'orders', { sortBy: 'created_at' }, 3)
+  const noon = (time: string) => previousMarks(new Date(`${days.today}T${time}+07:00`))
+  for (const [time, expected] of [['11:59:59', { orders: 0, revenue: 0 }], ['12:00:01', { orders: 1, revenue: 70000 }]] as const) {
+    const sql = await withReportTx(connector, (tx) => queryPreviousSales(tx, noon(time)))
+    assert.deepEqual(sql, previousSalesFromRows(orders, noon(time)), time)
+    assert.deepEqual(sql?.today, expected, time)
+  }
+  // A whole earlier month, with the order of 40 days ago in it
+  const marks = { dayStart: dayOffset(-1), dayEnd: dayOffset(-1), monthStart: `${dayOffset(-41)} 00:00:00`, monthEnd: `${dayOffset(-5)} 00:00:00` }
+  const sql = await withReportTx(connector, (tx) => queryPreviousSales(tx, marks))
+  assert.deepEqual(sql, previousSalesFromRows(orders, marks))
+  assert.deepEqual(sql?.month, { orders: 3, revenue: 999000 + 45000 })
+})
+
+test('reports/overview for a chosen period: SQL path matches the row path', { skip }, async () => {
+  for (const [from, to] of [[days.yesterday, days.yesterday], [dayOffset(-7), days.yesterday], [dayOffset(-45), dayOffset(-40)], [dayOffset(-7), days.today]]) {
+    const range = parseDayRange(from, to)
+    assert.ok(range && range !== 'invalid')
+    const d = rangeDays(range)
+    const sql = await withReportTx(connector, async (tx) => ({
+      buckets: await queryOrderDays(tx, d.seriesStart, range.until),
+      returns: await queryProcessedReturns(tx, d.monthStart, range.until),
+      statusBreakdown: await queryStatusBreakdown(tx, range),
+      productGroups: await queryProductGroups(tx, range),
+      paymentMethods: await queryPaymentMethods(tx, d.monthStart, range.until),
+      orderPaymentMethods: await queryOrderPaymentMethods(tx, d.monthStart, range.until),
+      resourceGroups: await queryResourceGroups(tx, d, range),
+    }))
+    assert.ok(sql)
+    const all = {
+      orders: await listAllConnectorRows(connector, 'orders', { sortBy: 'created_at' }, 3),
+      returns: await listAllConnectorRows(connector, 'returns'),
+      items: await listAllConnectorRows(connector, 'order-items'),
+      payments: await listAllConnectorRows(connector, 'payments'),
+    }
+    const r = rowsInRange({ ...all, ...withoutCancelled(all) }, range)
+    const viaRows = assembleOverview({
+      buckets: orderDaysFromRows(r.orders, d.seriesStart),
+      returns: processedReturnsFromRows(r.returns, d.monthStart),
+      statusBreakdown: statusBreakdownFromRows(rowsInRange(all, range).orders),
+      productGroups: productGroupsFromRows(r.items),
+      paymentMethods: paymentMethodsFromRows(r.payments, all.orders, d.monthStart),
+      orderPaymentMethods: orderPaymentMethodsFromRows(r.orders, d.monthStart),
+      resourceGroups: resourceGroupsFromRows(r.orders, d),
+    }, [], 'cafe', d)
+    const viaSql = assembleOverview(sql, [], 'cafe', d)
+    assert.deepEqual(viaSql, viaRows, `${from} → ${to}`)
+
+    if (from === to) {
+      assert.deepEqual(viaSql.kpi.month, { orders: 1, revenue: 70000, debt: 0 })
+      assert.equal(viaSql.revenueSeries.length, 1)
+      assert.equal(viaSql.topProducts.length, 0)
+    }
+    if (to === dayOffset(-40)) {
+      assert.deepEqual(viaSql.kpi.returns, { count: 1, refund: 5000 })
+      assert.equal(viaSql.paymentRevenue.momo, 12345)
+    }
+    // The future-dated order and the other branch stay out
+    if (to === days.today) assert.equal(viaSql.kpi.month.revenue, 161000 + 70000 + 30000 + 45000)
+  }
+})
+
+test('parseDayRange rejects periods that cannot be read', () => {
+  assert.equal(parseDayRange(null, null), null)
+  assert.deepEqual(parseDayRange('2026-12-31', '2026-12-31'), { from: '2026-12-31', to: '2026-12-31', until: '2027-01-01' })
+  for (const [a, b] of [['2026-12-02', '2026-12-01'], ['2026-02-30', '2026-03-01'], ['2026-01-01', null], ['2025-01-01', '2026-06-01'], ["2026-01-01'", '2026-01-02']]) {
+    assert.equal(parseDayRange(a, b), 'invalid', `${a} → ${b}`)
+  }
+  assert.ok(parseDayRange('2028-01-01', '2028-12-31') !== 'invalid')
+})
+
+test('chartSeries groups long periods by month without losing revenue', () => {
+  const series = Array.from({ length: 120 }, (_, i) => ({ date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), revenue: 10 }))
+  assert.deepEqual(chartSeries(series).map((m) => [m.date, m.revenue]), [['2026-01', 310], ['2026-02', 280], ['2026-03', 310], ['2026-04', 300]])
+  assert.equal(chartSeries(series.slice(0, 92)).length, 92)
 })
 
 test('SQL aggregates use the report indexes', { skip }, async () => {

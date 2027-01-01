@@ -45,6 +45,65 @@ export function vnDays(now = new Date()): VnDays {
   }
 }
 
+/** Sales of the same stretch of time one day and one month earlier */
+export interface PreviousSales { today: SalesTotal; month: SalesTotal }
+export interface SalesTotal { orders: number; revenue: number }
+/** 'YYYY-MM-DD HH:MM:SS' Vietnam time; each stretch is [start, end) */
+export interface PreviousMarks { dayStart: string; dayEnd: string; monthStart: string; monthEnd: string }
+
+/**
+ * Today is compared with yesterday up to this time of day, and this month with last
+ * month up to this day and time: a day or month still running against a full one
+ * would always look like a fall.
+ */
+export function previousMarks(now = new Date()): PreviousMarks {
+  const wall = now.getTime() + VN_OFFSET_MS
+  const fmt = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
+  const local = new Date(wall)
+  const y = local.getUTCFullYear(), m = local.getUTCMonth()
+  const today = Date.UTC(y, m, local.getUTCDate())
+  const thisMonth = Date.UTC(y, m, 1)
+  const lastMonth = Date.UTC(y, m - 1, 1)
+  return {
+    dayStart: fmt(today - DAY_MS),
+    dayEnd: fmt(wall - DAY_MS),
+    monthStart: fmt(lastMonth),
+    // 31 March against February: the whole of February
+    monthEnd: fmt(Math.min(lastMonth + (wall - thisMonth), thisMonth)),
+  }
+}
+
+/** Chosen period: `from` and `to` are both included, `until` is the day after `to`. */
+export interface DayRange { from: string; to: string; until: string }
+
+export const MAX_RANGE_DAYS = 366
+
+/** Reads from/to ('YYYY-MM-DD') of a request. null when absent, 'invalid' when they make no usable period. */
+export function parseDayRange(from: string | null, to: string | null): DayRange | null | 'invalid' {
+  if (!from && !to) return null
+  const ms = (day: string | null) => {
+    if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return NaN
+    const t = Date.parse(`${day}T00:00:00Z`)
+    // Date.parse may roll 2026-02-30 over to March
+    return Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== day ? NaN : t
+  }
+  const length = (ms(to) - ms(from)) / DAY_MS + 1
+  if (!from || !to || !(length >= 1 && length <= MAX_RANGE_DAYS)) return 'invalid'
+  return { from, to, until: nextDay(to) }
+}
+
+/** The day marks that make assembleOverview report on a chosen period: its "month" is the period. */
+export const rangeDays = (r: DayRange): VnDays =>
+  ({ today: r.to, yesterday: '', weekStart: r.from, monthStart: r.from, seriesStart: r.from })
+
+/** Long periods chart by month ('YYYY-MM'): hundreds of daily bars cannot be read. */
+export function chartSeries(days: { date: string; revenue: number }[]) {
+  if (days.length <= 92) return days
+  const months = new Map<string, number>()
+  for (const d of days) months.set(d.date.slice(0, 7), (months.get(d.date.slice(0, 7)) ?? 0) + d.revenue)
+  return [...months].map(([date, revenue]) => ({ date, revenue }))
+}
+
 /** 'YYYY-MM-DD' in Vietnam for a stored timestamp, '' when unparseable. */
 export function vnDayOf(value: string | undefined): string {
   if (!value) return ''
@@ -85,6 +144,44 @@ export function processedReturnsFromRows(returns: Row[], since: string): Returns
     refund += parseAmount(r.total_refund)
   }
   return { count, refund }
+}
+
+/** Keeps the rows of a chosen period, on the same dates the SQL path uses. */
+export function rowsInRange(rows: { orders: Row[]; returns: Row[]; items: Row[]; payments: Row[] }, r: DayRange) {
+  const inside = (value: string | undefined) => { const day = vnDayOf(value); return day >= r.from && day <= r.to }
+  const orders = rows.orders.filter((o) => inside(o.created_at))
+  const ids = new Set(orders.map((o) => o.order_id || o.id))
+  const orderDate = new Map(rows.orders.map((o) => [o.order_id || o.id, o.created_at]))
+  return {
+    orders,
+    returns: rows.returns.filter((x) => inside(x.processed_at || x.created_at)),
+    items: rows.items.filter((i) => ids.has(i.order_id)),
+    payments: rows.payments.filter((p) => inside(p.paid_at || orderDate.get(p.order_id) || p.created_at)),
+  }
+}
+
+/** Rows that count as sales: no cancelled orders, nor their items and payments (see pgReportQueries). */
+export function withoutCancelled(rows: { orders: Row[]; items: Row[]; payments: Row[] }) {
+  const cancelled = new Set(rows.orders.filter((o) => o.status === 'cancelled').map((o) => o.order_id || o.id))
+  return {
+    orders: rows.orders.filter((o) => o.status !== 'cancelled'),
+    items: rows.items.filter((i) => !cancelled.has(i.order_id)),
+    payments: rows.payments.filter((p) => !cancelled.has(p.order_id)),
+  }
+}
+
+export function previousSalesFromRows(orders: Row[], marks: PreviousMarks): PreviousSales {
+  const out: PreviousSales = { today: { orders: 0, revenue: 0 }, month: { orders: 0, revenue: 0 } }
+  for (const o of orders) {
+    if (o.is_return === 'TRUE') continue
+    const t = new Date(o.created_at ?? '').getTime()
+    if (Number.isNaN(t)) continue
+    const at = new Date(t + VN_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ')
+    const add = (s: SalesTotal) => { s.orders++; s.revenue += parseAmount(o.total_amount) }
+    if (at >= marks.dayStart && at < marks.dayEnd) add(out.today)
+    if (at >= marks.monthStart && at < marks.monthEnd) add(out.month)
+  }
+  return out
 }
 
 export function statusBreakdownFromRows(orders: Row[]): Record<string, number> {
@@ -171,7 +268,7 @@ export function resourceGroupsFromRows(orders: Row[], days: VnDays): ResourceGro
 
 export interface StatPeriod { count: number; revenue: number; debt: number }
 
-/** orders/stats: every order counts (any status), returns = processed refunds this month. */
+/** orders/stats: every order counts except cancelled ones (the buckets leave them out), returns = processed refunds this month. */
 export function assembleOrderStats(buckets: DayBucket[], returns: ReturnsTotal, days: VnDays) {
   const empty = (): StatPeriod => ({ count: 0, revenue: 0, debt: 0 })
   const today = empty(), yesterday = empty(), week = empty(), month = empty()
@@ -201,6 +298,8 @@ export interface OverviewInputs {
   paymentMethods: MethodAmount[]
   orderPaymentMethods: MethodAmount[]
   resourceGroups: ResourceGroup[]
+  /** Absent for a chosen period */
+  previous?: PreviousSales
 }
 
 export function assembleOverview(input: OverviewInputs, resources: Row[], industryType: string, days: VnDays) {
@@ -222,6 +321,7 @@ export function assembleOverview(input: OverviewInputs, resources: Row[], indust
     today: sum(days.today),
     month: sum(days.monthStart),
     returns: { count: input.returns.count, refund: input.returns.refund },
+    ...(input.previous && { previous: input.previous }),
   }
 
   // ── Top products by revenue (excluding room/hour charges) ──

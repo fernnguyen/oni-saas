@@ -5,6 +5,9 @@ import { useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { SetupModal } from '../../components/connectors/SetupModal';
+import { PeriodPicker, fmtPeriodDay, periodDays, periodLabel, type DayPeriod } from '../../components/reports/PeriodPicker';
+import { useOverviewPeriod } from '../../components/reports/useOverviewPeriod';
+import { RecapPromo } from '../../components/reports/RecapPromo';
 import { getPaymentMethodLabel, getVerticalConfig } from '@oni/core';
 import { 
   Sparkles, 
@@ -35,6 +38,8 @@ interface Props {
   connectorStatus: string | null;
   connectorId: string | null;
   homePath: string;
+  /** Year recap popup and banner: the page turns it on for the tenant owner only */
+  showRecap?: boolean;
 }
 
 // ── Types for Reporting ──────────────────────────────────────────────────────
@@ -54,7 +59,7 @@ interface ResourceStats {
 }
 
 interface OverviewData {
-  kpi: { today: KpiPeriod; month: KpiPeriod; returns: { count: number; refund: number } }
+  kpi: { today: KpiPeriod; month: KpiPeriod; returns: { count: number; refund: number }; previous?: { today: KpiPeriod; month: KpiPeriod } }
   revenueSeries: RevenueDay[]
   topProducts: TopProduct[]
   statusBreakdown: Record<string, number>
@@ -200,6 +205,7 @@ const generateMockData = (): OverviewData => {
       today: { orders: 18, revenue: 5420000, debt: 450000 },
       month: { orders: 412, revenue: 124850000, debt: 12500000 },
       returns: { count: 6, refund: 2150000 },
+      previous: { today: { orders: 17, revenue: 5140000 }, month: { orders: 381, revenue: 110700000 } },
     },
     revenueSeries: series,
     topProducts: [
@@ -263,12 +269,65 @@ const PAYMENT_LABELS: Record<string, string> = {
   unknown: 'Khác',
 };
 
-export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
+const averageOrder = (p: KpiPeriod) => (p.orders > 0 ? p.revenue / p.orders : 0);
+
+/** Change against the same stretch of the previous day or month. Nothing to compare with: nothing shown. */
+function Growth({ now, before, than }: { now: number; before?: number; than: string }) {
+  if (!before || before <= 0) return null;
+  const percent = Math.round(((now - before) / before) * 1000) / 10;
+  const tone = percent > 0 ? 'bg-emerald-50 text-emerald-600' : percent < 0 ? 'bg-rose-50 text-rose-600' : 'bg-slate-100 text-slate-500';
+  const text = percent > 999 ? '> +999%' : `${percent > 0 ? '+' : ''}${percent.toLocaleString('vi-VN')}%`;
+  return (
+    <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-400" title={`${than[0].toUpperCase()}${than.slice(1)}: ${fmtVND(Math.round(before))}`}>
+      <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${tone}`}>{text}</span>
+      so với {than}
+    </p>
+  );
+}
+
+/** KPI row of a chosen period, in place of the today / this month cards */
+function PeriodKpis({ period, data, error, retry }: { period: DayPeriod; data?: OverviewData; error: Error | null; retry: () => void }) {
+  if (error) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-100 bg-red-50/50 px-5 py-4 text-sm text-red-700">
+        {error.message}
+        <button onClick={retry} className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-red-50">Thử lại</button>
+      </div>
+    );
+  }
+  const total = data?.kpi.month;
+  const returns = data?.kpi.returns;
+  const days = periodDays(period);
+  const label = periodLabel(period);
+  const cards = total && returns ? [
+    { title: `Doanh thu ${label}`, value: fmtVND(total.revenue), note: total.debt ? `Trong đó nợ: ${fmtVND(total.debt)}` : 'Không có nợ', bar: 'from-[#FA5907] to-[#ff7e3d]' },
+    { title: 'Số đơn hàng', value: total.orders.toLocaleString('vi-VN'), note: days > 1 ? `Trung bình ${(total.orders / days).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} đơn mỗi ngày` : 'Trong ngày', bar: 'from-emerald-500 to-teal-500' },
+    { title: 'Giá trị đơn trung bình', value: fmtVND(total.orders > 0 ? Math.round(total.revenue / total.orders) : 0), note: 'Doanh thu chia cho số đơn', bar: 'from-violet-500 to-purple-500' },
+    { title: 'Trả hàng & hoàn tiền', value: fmtVND(returns.refund), note: `${returns.count} phiếu trả lại`, bar: 'from-rose-400 to-pink-500' },
+  ] : null;
+  return (
+    <div className="grid grid-cols-2 gap-4 xl:grid-cols-4" aria-busy={!cards}>
+      {cards ? cards.map((c) => (
+        <div key={c.title} className="relative overflow-hidden rounded-2xl border border-slate-100 bg-white p-5 shadow-[0_8px_30px_rgb(0,0,0,0.02)]">
+          <div className={`absolute top-0 left-0 h-1.5 w-full bg-gradient-to-r ${c.bar}`} />
+          <p className="text-xs font-semibold text-slate-400">{c.title}</p>
+          <p className="mt-4 text-xl md:text-2xl font-bold text-slate-800 tracking-tight">{c.value}</p>
+          <p className="mt-1 text-xs text-slate-400 font-medium">{c.note}</p>
+        </div>
+      )) : [1, 2, 3, 4].map((i) => <div key={i} className="h-28 animate-pulse rounded-2xl border border-slate-100 bg-slate-100/80" />)}
+    </div>
+  );
+}
+
+export function ShopDashboard({ shop, connectorStatus, homePath, showRecap = false }: Props) {
   const searchParams = useSearchParams();
   const [showModal, setShowModal] = useState(connectorStatus !== 'active');
   const [connected, setConnected] = useState(connectorStatus === 'active' || searchParams.get('success') === 'connected');
   const [demoMode, setDemoMode] = useState(false);
-  const [timeFilter, setTimeFilter] = useState<'today' | 'week' | 'month' | '30days'>('month');
+  const [timeFilter, setTimeFilter] = useState<'today' | 'week' | 'month' | '30days' | 'custom'>('month');
+  const [customPeriod, setCustomPeriod] = useState<DayPeriod | null>(null);
+  const period = timeFilter === 'custom' && !demoMode ? customPeriod : null;
+  const { data: periodData, error: periodError, refetch: refetchPeriod } = useOverviewPeriod<OverviewData>(shop.id, period);
 
   const errorParam = searchParams.get('error');
   const successParam = searchParams.get('success');
@@ -375,7 +434,10 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
 
   // Process data based on active period filter
   const displayKpi = activeData?.kpi;
-  let chartSeries = activeData?.revenueSeries ?? [];
+  const previous = displayKpi?.previous;
+  // Sales figures follow the chosen period; the state of rooms and tables stays live
+  const stats = period ? periodData : activeData;
+  let chartSeries = stats?.revenueSeries ?? [];
 
   const verticalConfig = getVerticalConfig(shopSettings?.industry_type || 'retail');
   const userProducts = productsData?.data?.filter(
@@ -611,14 +673,17 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
         </div>
       )}
 
+      {/* Waits for the overview so the two reports do not run at once */}
+      {showRecap && !demoMode && realData && <RecapPromo shopId={shop.id} homePath={homePath} />}
+
       {/* ── Main Dashboard Content ───────────────────────────────────────────── */}
       {activeData && displayKpi && (
         <div className="space-y-6">
             
             {/* Timeframe Filter Selector */}
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-sm font-bold text-slate-700 tracking-wide uppercase">Chỉ số báo cáo chính</h2>
-              <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200/50">
+              <div className="relative inline-flex flex-wrap rounded-xl bg-slate-100 p-1 border border-slate-200/50">
                 <button
                   onClick={() => setTimeFilter('today')}
                   className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
@@ -651,10 +716,16 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
                 >
                   30 ngày qua
                 </button>
+                {!demoMode && (
+                  <PeriodPicker value={period} onChange={(p) => { setCustomPeriod(p); setTimeFilter('custom'); }} />
+                )}
               </div>
             </div>
 
             {/* 1. KPIs Grid */}
+            {period ? (
+              <PeriodKpis period={period} data={periodData} error={periodError} retry={refetchPeriod} />
+            ) : (
             <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
               
               {/* KPI Card 1: Today Revenue */}
@@ -674,9 +745,9 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
                     <p className="text-[11px] font-medium text-orange-600 mt-0.5">Nợ: {fmtVND(displayKpi.today.debt)}</p>
                   ) : null}
                   <div className="mt-1 flex items-center justify-between">
-                    <p className="text-xs text-slate-400 font-medium">{displayKpi.today.orders} đơn hàng thành công</p>
-                    <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md">+5.4%</span>
+                    <p className="text-xs text-slate-400 font-medium">{displayKpi.today.orders} đơn hàng</p>
                   </div>
+                  <Growth now={displayKpi.today.revenue} before={previous?.today.revenue} than="cùng giờ hôm qua" />
                 </div>
               </div>
 
@@ -698,8 +769,8 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
                   ) : null}
                   <div className="mt-1 flex items-center justify-between">
                     <p className="text-xs text-slate-400 font-medium">{displayKpi.month.orders} đơn tích lũy</p>
-                    <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md">+12.8%</span>
                   </div>
+                  <Growth now={displayKpi.month.revenue} before={previous?.month.revenue} than="cùng kỳ tháng trước" />
                 </div>
               </div>
 
@@ -716,12 +787,12 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
                 </div>
                 <div className="mt-4">
                   <p className="text-xl md:text-2xl font-bold text-slate-800 tracking-tight">
-                    {fmtVND(displayKpi.month.orders > 0 ? displayKpi.month.revenue / displayKpi.month.orders : 0)}
+                    {fmtVND(Math.round(averageOrder(displayKpi.month)))}
                   </p>
                   <div className="mt-1 flex items-center justify-between">
                     <p className="text-xs text-slate-400 font-medium">Trung bình tháng</p>
-                    <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md">+4.2%</span>
                   </div>
+                  <Growth now={averageOrder(displayKpi.month)} before={previous && averageOrder(previous.month)} than="cùng kỳ tháng trước" />
                 </div>
               </div>
 
@@ -750,6 +821,7 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
               </div>
 
             </div>
+            )}
 
             {/* 1.5. Thống kê tài nguyên Phòng/Bàn/Sân (nếu có kích hoạt) */}
             {activeData?.resourceStats?.enabled && (
@@ -858,17 +930,18 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
               </div>
             )}
 
+          {stats && (<>
           {/* 2. Beautiful Custom CSS Bar Chart for Revenue Series */}
           <div className="rounded-3xl border border-slate-100 bg-white p-6 shadow-[0_8px_30px_rgb(0,0,0,0.02)]">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-6">
               <div>
                 <h3 className="text-base font-bold text-slate-800 tracking-tight">Xu hướng doanh thu</h3>
-                <p className="text-xs text-slate-400 mt-0.5">Biểu đồ thống kê chi tiết biến động doanh số hàng ngày</p>
+                <p className="text-xs text-slate-400 mt-0.5">Biểu đồ thống kê chi tiết biến động doanh số {chartSeries[0]?.date.length === 7 ? 'hàng tháng' : 'hàng ngày'}</p>
               </div>
               <div className="flex items-center gap-4 text-xs font-medium text-slate-500">
                 <div className="flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-full bg-gradient-to-t from-indigo-600 to-indigo-400" />
-                  <span>Doanh thu ngày</span>
+                  <span>{chartSeries[0]?.date.length === 7 ? 'Doanh thu tháng' : 'Doanh thu ngày'}</span>
                 </div>
               </div>
             </div>
@@ -903,7 +976,7 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
 
                         {/* High fidelity dark glass tooltip */}
                         <div className="absolute bottom-full mb-2 hidden -translate-y-1 rounded-xl bg-slate-950/95 px-3 py-2 text-[10px] text-white whitespace-nowrap shadow-xl border border-slate-800 group-hover:block z-30 transition-all duration-200 backdrop-blur-md pointer-events-none">
-                          <p className="font-semibold text-slate-300 tracking-wider uppercase text-[8px]">{d.date}</p>
+                          <p className="font-semibold text-slate-300 tracking-wider uppercase text-[8px]">{fmtPeriodDay(d.date)}</p>
                           <p className="font-bold text-white text-xs mt-0.5">{fmtVND(d.revenue)}</p>
                         </div>
                       </div>
@@ -913,9 +986,9 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
 
                 {/* Chart date markers */}
                 <div className="flex justify-between border-t border-slate-100 pt-2 px-1 text-[10px] font-bold text-slate-400 tracking-wider">
-                  <span>{chartSeries[0]?.date}</span>
-                  {chartSeries.length > 2 && <span>{chartSeries[Math.floor(chartSeries.length / 2)]?.date}</span>}
-                  <span>{chartSeries[chartSeries.length - 1]?.date}</span>
+                  <span>{chartSeries[0] && fmtPeriodDay(chartSeries[0].date)}</span>
+                  {chartSeries.length > 2 && <span>{fmtPeriodDay(chartSeries[Math.floor(chartSeries.length / 2)].date)}</span>}
+                  {chartSeries.length > 1 && <span>{fmtPeriodDay(chartSeries[chartSeries.length - 1].date)}</span>}
                 </div>
               </div>
             )}
@@ -927,12 +1000,12 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
             {/* Top Products */}
             <div className="rounded-3xl border border-slate-100 bg-white p-6 shadow-[0_8px_30px_rgb(0,0,0,0.02)]">
               <h3 className="text-base font-bold text-slate-800 tracking-tight mb-4">Sản phẩm bán chạy hàng đầu</h3>
-              {(!activeData.topProducts || activeData.topProducts.length === 0) ? (
+              {(!stats.topProducts || stats.topProducts.length === 0) ? (
                 <p className="py-12 text-center text-sm text-slate-400">Chưa có dữ liệu sản phẩm</p>
               ) : (
                 <div className="space-y-4">
-                  {activeData.topProducts.slice(0, 5).map((p, idx) => {
-                    const maxRev = activeData.topProducts[0].revenue || 1;
+                  {stats.topProducts.slice(0, 5).map((p, idx) => {
+                    const maxRev = stats.topProducts[0].revenue || 1;
                     const percent = (p.revenue / maxRev) * 100;
                     return (
                       <div key={p.id} className="flex items-center gap-3">
@@ -964,12 +1037,12 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
             {/* Top Resources (Rooms / Tables) */}
             <div className="rounded-3xl border border-slate-100 bg-white p-6 shadow-[0_8px_30px_rgb(0,0,0,0.02)]">
               <h3 className="text-base font-bold text-slate-800 tracking-tight mb-4">Phòng / Bàn sử dụng nhiều</h3>
-              {(!activeData.topResources || activeData.topResources.length === 0) ? (
+              {(!stats.topResources || stats.topResources.length === 0) ? (
                 <p className="py-12 text-center text-sm text-slate-400">Chưa có dữ liệu phòng/bàn</p>
               ) : (
                 <div className="space-y-4">
-                  {activeData.topResources.slice(0, 5).map((r, idx) => {
-                    const maxCount = activeData.topResources[0].count || 1;
+                  {stats.topResources.slice(0, 5).map((r, idx) => {
+                    const maxCount = stats.topResources[0].count || 1;
                     const percent = (r.count / maxCount) * 100;
                     return (
                       <div key={r.id} className="flex items-center gap-3">
@@ -1001,12 +1074,12 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
             {/* Payment Method Breakdown */}
             <div className="rounded-3xl border border-slate-100 bg-white p-6 shadow-[0_8px_30px_rgb(0,0,0,0.02)]">
               <h3 className="text-base font-bold text-slate-800 tracking-tight mb-4">Phương thức thanh toán</h3>
-              {!activeData.paymentRevenue || Object.keys(activeData.paymentRevenue).length === 0 ? (
+              {!stats.paymentRevenue || Object.keys(stats.paymentRevenue).length === 0 ? (
                 <p className="py-12 text-center text-sm text-slate-400">Chưa có dữ liệu thanh toán</p>
               ) : (
                 <div className="space-y-4">
-                  {Object.entries(activeData.paymentRevenue).map(([method, amount]) => {
-                    const totalPayments = Object.values(activeData.paymentRevenue).reduce((a, b) => a + b, 0) || 1;
+                  {Object.entries(stats.paymentRevenue).map(([method, amount]) => {
+                    const totalPayments = Object.values(stats.paymentRevenue).reduce((a, b) => a + b, 0) || 1;
                     const percent = (amount / totalPayments) * 100;
                     return (
                       <div key={method} className="space-y-1">
@@ -1031,6 +1104,7 @@ export function ShopDashboard({ shop, connectorStatus, homePath }: Props) {
             </div>
 
           </div>
+          </>)}
         </div>
       )}
 

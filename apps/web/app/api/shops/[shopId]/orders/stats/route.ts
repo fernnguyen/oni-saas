@@ -29,7 +29,7 @@ async function computeStats(connector: IDataConnector) {
     listAllConnectorRows(connector, 'orders', { sortBy: 'created_at' }),
     listAllConnectorRows(connector, 'returns').catch(() => []),
   ])
-  return assembleOrderStats(orderDaysFromRows(orders, since), processedReturnsFromRows(returns, days.monthStart), days)
+  return assembleOrderStats(orderDaysFromRows(orders.filter((o) => o.status !== 'cancelled'), since), processedReturnsFromRows(returns, days.monthStart), days)
 }
 
 export async function GET(
